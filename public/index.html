@@ -246,10 +246,26 @@ body:not(.exam) #app>*{animation:pgIn .3s both}@keyframes pgIn{from{opacity:0;tr
 .ib2.grip{width:auto;padding:0 12px;display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:13px;font-weight:700;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;color:var(--pri);border-color:color-mix(in srgb,var(--pri) 45%,var(--bd))}
 .fr.drag{position:relative;z-index:3;transform:scale(1.015)!important;border-color:var(--pri);box-shadow:0 14px 34px rgba(20,30,70,.3);transition:none}
 body.dragging{user-select:none;-webkit-user-select:none;cursor:grabbing}body.dragging *{cursor:grabbing!important}
+
+/* ===== الصور الشخصية ولوحة الشرف ===== */
+.av{width:var(--s,44px);height:var(--s,44px);border-radius:50%;object-fit:cover;flex:none;display:inline-block;background:var(--bg)}
+.av.ph{display:inline-grid;place-items:center;font-weight:800;font-size:calc(var(--s,44px)*.42);color:#fff;background:hsl(var(--h,220) 55% 48%);background-size:cover;background-position:center}
+.avb{overflow:hidden;padding:0}.avb img{width:100%;height:100%;object-fit:cover;display:block}
+.hon{padding:18px 12px}.hn-pod{display:flex;justify-content:center;align-items:flex-end;gap:10px}
+.hn{flex:1;max-width:190px;text-align:center;padding:12px 4px;border-radius:18px;background:var(--bg)}
+.hn.r1{padding-top:26px;background:linear-gradient(180deg,color-mix(in srgb,#f5b301 22%,transparent),transparent)}
+.r1{--g:#f5b301}.r2{--g:#94a3b8}.r3{--g:#cd7f32}
+.hn-av{position:relative;display:inline-block}.hn-av .av{border:4px solid var(--g,#cbd5e1);box-sizing:border-box}
+.crown{position:absolute;top:-24px;left:50%;transform:translateX(-50%);font-size:26px;line-height:1}
+.hn-md{position:absolute;bottom:-6px;inset-inline-end:-8px;font-size:22px;line-height:1}
+.hn-nm{font-weight:800;margin-top:10px;overflow-wrap:anywhere;line-height:1.4}.hn-sc{font-size:20px;font-weight:800;color:var(--pri)}
+.hn-list{margin-top:14px;border-top:1px solid var(--bd);padding-top:6px}.hn-row{display:flex;align-items:center;gap:10px;padding:8px 4px}.hn-row+.hn-row{border-top:1px dashed var(--bd)}
+.hn-rk{width:26px;text-align:center;color:var(--mut)}.hn-n{flex:1;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:420px){.hn-pod{gap:6px}.hn{padding:10px 2px}.hn.r1{padding-top:24px}.hn-nm{font-size:14px}}
 </style></head><body>
 <nav><div class="w"><div style="display:flex;align-items:center;gap:10px"><button class="btn o" id="menuB" data-a="menu" aria-label="القائمة">☰</button><a class="logo" href="#/"><span class="lm"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 11l2 2 4-4"/></svg></span><span class="ln">Nursing Mode</span></a></div><div id="navR"></div></div></nav>
 <div class="shell"><aside id="side"></aside><div class="mainw"><div id="ann"></div><main id="app"></main></div></div><div id="ov" data-a="menu"></div><div id="tabs" role="navigation" aria-label="التنقل الرئيسي"></div>
-<dialog id="authD"><form data-f="auth"><h3 id="authT" style="margin-top:0"></h3><div id="regF"><label class="l">الاسم</label><input name="name"></div>
+<dialog id="authD"><form data-f="auth"><h3 id="authT" style="margin-top:0"></h3><div id="regF"><label class="l">الاسم</label><input name="name"><label class="l">📷 صورتك الشخصية (اختياري)</label><div class="row" style="align-items:center;justify-content:flex-start;gap:12px"><span id="regPv" class="av ph" style="--s:64px;--h:220">+</span><div style="flex:1"><input type="file" id="regPhoto" accept="image/*"><small class="mut">هتظهر في حسابك ولوحة الشرف لو كنت من الأوائل، وتقدر تغيّرها أو تمسحها بعدين.</small></div></div></div>
 <label class="l">الإيميل</label><input name="email" type="email" required dir="ltr"><label class="l">كلمة السر</label><input name="password" type="password" required minlength="6">
 <p><button class="btn" style="width:100%">تأكيد</button></p><div id="authM" class="note"></div><button type="button" class="btn o" data-a="closeauth" style="width:100%">إغلاق</button></form></dialog>
 <dialog id="userD"><form data-f="user" data-id=""><h3 id="userT" style="margin-top:0"></h3>
@@ -259,6 +275,7 @@ body.dragging{user-select:none;-webkit-user-select:none;cursor:grabbing}body.dra
 <label class="l">الصلاحية</label><select name="role"><option value="student">طالب</option><option value="admin">مدير</option></select>
 <label class="l"><input type="checkbox" name="banned" style="width:auto"> 🚫 إيقاف الحساب (ممنوع من الدخول)</label>
 <p><button class="btn g" style="width:100%">حفظ</button></p><div id="userM" class="note"></div>
+<button type="button" class="btn o" id="delAv" data-a="deluseravatar" style="width:100%;margin-bottom:8px;display:none">🧹 حذف صورة المستخدم</button>
 <button type="button" class="btn r" id="delU" data-a="deluser" style="width:100%;margin-bottom:8px">🗑 حذف المستخدم</button>
 <button type="button" class="btn o" data-a="closeuser" style="width:100%">إغلاق</button></form></dialog>
 <dialog id="finD"><div id="finB"></div></dialog>

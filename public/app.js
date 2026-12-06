@@ -60,6 +60,19 @@ const examForm=e=>`<form data-f="exam" data-id="${e.id||""}"><label class="l">ع
 <label class="l">وصف</label><input name="descr" value="${esc(e.descr||"")}"><div class="row"><div style="flex:1"><label class="l">المدة (دقيقة)</label><input name="minutes" type="number" min="1" value="${e.minutes||30}"></div>
 <div style="flex:1"><label class="l">درجة النجاح %</label><input name="pass_pct" type="number" min="0" max="100" value="${e.pass_pct??50}"></div><div style="flex:1"><label class="l">عدد المحاولات</label><input name="tries" type="number" min="1" value="${e.tries||1}"></div></div>
 <label class="l">📢 ميعاد النشر للطلاب (اختياري)</label><input name="publish_at" type="datetime-local" value="${dtl(e.publish_at)}"><p class="mut" style="font-size:13px;margin:4px 0 10px">الامتحان بيظهر للطلاب أوتوماتيك في الميعاد ده. لو سبته فاضي هيفضل مخفي لحد ما تدوس "نشر الآن".</p><div class="row"><div style="flex:1"><label class="l">🕒 يفتح في (اختياري)</label><input name="opens" type="datetime-local" value="${dtl(e.opens)}"></div><div style="flex:1"><label class="l">🔚 يقفل في (اختياري)</label><input name="closes" type="datetime-local" value="${dtl(e.closes)}"></div></div><label class="l">🔑 كود دخول الامتحان (اختياري — الطالب لازم يكتبه عشان يبدأ)</label><input name="code" value="${esc(e.code||"")}" maxlength="40" autocomplete="off"><label class="l"><input type="checkbox" name="show_ans" style="width:auto" ${e.show_ans!==0?"checked":""}> عرض الإجابات الصح للطالب بعد التسليم</label><p><button class="btn g">${e.id?"حفظ التعديلات":"إنشاء الامتحان"}</button></p></form>`;
+/* ===== الصور الشخصية ولوحة الشرف ===== */
+let REG_PHOTO=null;
+async function imgToJpeg(file,S=256){if(!file||!/^image\//.test(file.type))throw new Error("اختار صورة (JPG أو PNG)");if(file.size>15*1048576)throw new Error("الصورة كبيرة قوي (أقصى حجم 15 ميجا)");
+ const u=URL.createObjectURL(file);try{const im=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(new Error("مقدرتش أقرا الصورة، جرّب صورة تانية"));i.src=u});
+  const s=Math.min(im.naturalWidth,im.naturalHeight),c=document.createElement("canvas");c.width=c.height=S;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,S,S);x.drawImage(im,(im.naturalWidth-s)/2,(im.naturalHeight-s)/2,s,s,0,0,S,S);return c.toDataURL("image/jpeg",.85)}finally{URL.revokeObjectURL(u)}}
+const avt=(n,a,s=44)=>a?`<img class="av" style="--s:${s}px" src="/api/avatar/${esc(a)}.jpg" alt="" width="${s}" height="${s}" loading="lazy">`:`<span class="av ph" style="--s:${s}px;--h:${[...String(n||"?")].reduce((h,c)=>h+c.charCodeAt(0),0)%360}">${esc(String(n||"?").trim().charAt(0)||"?")}</span>`;
+function honorHtml(h){if(!h||!h.length)return "";const med=["🥇","🥈","🥉"],top=h.slice(0,3),rest=h.slice(3),
+ pod=x=>`<div class="hn r${x.rank}"><div class="hn-av">${x.rank===1?'<span class="crown">👑</span>':""}${avt(x.name,x.avatar,x.rank===1?92:76)}<b class="hn-md">${med[x.rank-1]}</b></div><div class="hn-nm">${esc(x.name)}</div><div class="hn-sc">${x.avg}%</div><small class="mut">${x.n} امتحان</small></div>`;
+ return shead("🏆 لوحة الشرف")+`<div class="card hon"><div class="hn-pod">${[top[1],top[0],top[2]].filter(Boolean).map(pod).join("")}</div>`
+ +(rest.length?`<div class="hn-list">${rest.map(x=>`<div class="hn-row"><b class="hn-rk">${x.rank}</b>${avt(x.name,x.avatar,40)}<span class="hn-n">${esc(x.name)}</span><span class="bd">${x.avg}%</span></div>`).join("")}</div>`:"")
+ +`<small class="mut" style="display:block;text-align:center;margin-top:10px">الترتيب حسب متوسط أفضل درجة في كل امتحان</small></div>`}
+function profAv(){return `<div class="card"><h3 style="margin-top:0">📷 صورتي الشخصية</h3><div class="row" style="align-items:center;justify-content:flex-start;gap:16px">${avt(me.name,me.avatar,96)}<div><input type="file" id="pfPhoto" accept="image/*" hidden><button class="btn" data-a="pickphoto">${me.avatar?"تغيير الصورة":"رفع صورة"}</button> ${me.avatar?'<button class="btn r" data-a="delphoto">حذف</button>':""}<p class="mut" style="font-size:13px;margin:8px 0 0">الصورة بتتصغّر وتتقصّ مربعة تلقائيًا.</p></div></div>`
+ +(adm()?"":`<hr><label class="l"><input type="checkbox" id="honorT" style="width:auto" ${me.honor!==false?"checked":""}> 🏆 أظهر اسمي وصورتي في لوحة الشرف لو كنت من الأوائل</label>`)+`</div>`}
 const vis=e=>e.publish_at>0?e.publish_at<=Date.now():!!e.published;
 const V={};
 /* ===== أيقونات SVG موحّدة (بدل الإيموجي) ===== */
@@ -110,9 +123,9 @@ V.lib=async id=>{const {d,html}=await libData(id),t=d.path[d.path.length-1];if(!
  return `<div class="crumb"><a href="#/">الرئيسية</a>`+d.path.map(x=>`<span>${ico("chev",14)}</span><a href="#/lib/${x.id}">${esc(x.title)}</a>`).join("")+`</div><h2 style="margin-top:6px">${esc(t.title)}</h2>`+html};
 const examCard=e=>`<div class="card xc"><div class="xh"><span class="tb" style="--c:#2f4bd8">${ico("exam",24)}</span><h3>${esc(e.title)}</h3></div>${e.descr?`<p class="mut">${esc(e.descr)}</p>`:""}<div class="xm"><span>${ico("clock",16)} ${e.minutes} دقيقة</span><span>${ico("qa",16)} ${e.qn} سؤال</span><span>${ico("check",16)} النجاح ${e.pass_pct}%</span></div><a class="btn fp" href="#/exam/${e.id}"><span>التفاصيل والبدء</span></a></div>`;
 const shead=(t,h)=>`<div class="sh"><h2>${t}</h2>${h?`<a href="${h}">عرض الكل ${ico("chev",16)}</a>`:""}</div>`;
-V.home=async()=>{const lib=await libData(0),nm=me?esc(me.name.trim().split(/\s+/)[0]):"";
+V.home=async()=>{const lib=await libData(0),hon=await api("/api/honor").catch(()=>[]),nm=me?esc(me.name.trim().split(/\s+/)[0]):"";let nudge="";try{nudge=me&&!me.avatar&&!adm()&&!localStorage.getItem("noAvNudge")?`<div class="note" id="avNudge">📷 ضيف صورتك علشان تظهر في حسابك ولوحة الشرف: <a href="#/profile">حسابي</a> <button class="btn o sm" data-a="hidenudge" aria-label="إخفاء">✕</button></div>`:""}catch(e){}
  return `<section class="hh"><div><h1>${me?"أهلاً "+nm+" 👋":"أهلاً بيك 👋"}</h1><p>اختار القسم الدراسي</p></div><form data-f="search" class="sb2">${ico("search",20)}<input name="q" placeholder="ابحث عن ملف أو محاضرة أو امتحان…" required minlength="2"><button class="btn">بحث</button></form></section>`
- +shead("الأقسام الدراسية")+lib.html.replace(/<h3[^>]*>الملفات والمحتوى<\/h3>/,"")};
+ +nudge+honorHtml(hon)+shead("الأقسام الدراسية")+lib.html.replace(/<h3[^>]*>الملفات والمحتوى<\/h3>/,"")};
 const FKINDS=[["all","الكل"],["pdf","PDF"],["audio","صوت"],["video","فيديو"],["image","صور"],["pptx","عروض"]];
 V.files=async(type,q)=>{type=FKINDS.some(k=>k[0]===type)?type:"all";q=(q||"").trim();
  const d=await api("/api/files?limit=30"+(type!=="all"?"&type="+type:"")+(q?"&q="+encodeURIComponent(q):"")),tot=Object.values(d.counts||{}).reduce((a,b)=>a+b,0);
@@ -284,7 +297,7 @@ function side(){tabs();const s=$("#side");if(!s)return;const cur=location.hash||
 function tabs(){const el=$("#tabs");if(!el)return;const cur=location.hash||"#/",
  T=(h,i,t,on,act)=>act?`<button class="tab ${on?"on":""}" data-a="${act}">${ico(i,24)}<span>${t}</span></button>`:`<a class="tab ${on?"on":""}" href="${h}">${ico(i,24)}<span>${t}</span></a>`;
  el.innerHTML=T("#/","home","الرئيسية",cur==="#/"||cur==="")+T("#/files","files","الملفات",cur.startsWith("#/files")||cur.startsWith("#/lib"))+T("#/qb","qa","الأسئلة",cur.startsWith("#/qb"))+T("#/exams","exam","الامتحانات",cur.startsWith("#/exam")||cur.startsWith("#/result"))+T("","more","المزيد",document.body.classList.contains("sopen"),"menu")}
-function nav(){$("#navR").innerHTML=me?`<span class="mut hsm" style="font-size:14px">${esc(me.name)}</span><button class="btn sm hsm" data-a="logout">خروج</button><button class="avb" data-a="menu" aria-label="حسابي">${esc(me.name.trim().charAt(0)||"?")}</button>`:'<button class="btn o" data-a="auth" data-m="login">دخول</button>'+(ST.reg?'<button class="btn" data-a="auth" data-m="register">حساب جديد</button>':"");side()}
+function nav(){$("#navR").innerHTML=me?`<span class="mut hsm" style="font-size:14px">${esc(me.name)}</span><button class="btn sm hsm" data-a="logout">خروج</button><button class="avb" data-a="menu" aria-label="حسابي">${me.avatar?`<img src="/api/avatar/${esc(me.avatar)}.jpg" alt="">`:esc(me.name.trim().charAt(0)||"?")}</button>`:'<button class="btn o" data-a="auth" data-m="login">دخول</button>'+(ST.reg?'<button class="btn" data-a="auth" data-m="register">حساب جديد</button>':"");side()}
 
 /* ===== صفحات جديدة ===== */
 const ago=t=>{if(!t)return"—";const s=(Date.now()-t)/1000;return s<300?"🟢 أونلاين الآن":s<3600?"من "+Math.floor(s/60)+" دقيقة":s<86400?"من "+Math.floor(s/3600)+" ساعة":fmt(t)};
@@ -297,7 +310,7 @@ V.search=async s=>{s=(s||"").trim();const d=s.length<2?{folders:[],items:[],exam
  +d.folders.map(f=>`<a class="fr lnk" href="#/lib/${f.id}"><div class="tb" style="--c:#2f4bd8">${ico("folder",26)}</div><div class="fi"><div class="ft">${esc(f.title)}</div><div class="fm"><span class="tg" style="--c:#2f4bd8">قسم</span></div></div><span class="fa">${ico("chev",20)}</span></a>`).join("")
  +d.exams.map(e=>`<a class="fr lnk" href="#/exam/${e.id}"><div class="tb" style="--c:#2f4bd8">${ico("exam",26)}</div><div class="fi"><div class="ft">${esc(e.title)}</div><div class="fm"><span class="tg" style="--c:#2f4bd8">امتحان</span></div></div><span class="fa">${ico("chev",20)}</span></a>`).join("")
  +d.items.filter(i=>i.type!=="exam").map(i=>fileCard({...i,path:i.ftitle},adm(),true)).join("")};
-V.profile=async()=>{if(!me)return '<div class="note">سجّل دخول الأول</div>';return `<h2 style="margin-top:0">👤 حسابي</h2><div class="card"><p><b>${esc(me.name)}</b> <span class="bd">${adm()?"مدير":"طالب"}</span></p><a class="btn o" href="#/my">🏆 نتائجي</a></div><div class="card"><h3 style="margin-top:0">🔑 تغيير كلمة السر</h3><form data-f="pw"><label class="l">كلمة السر الحالية</label><input name="old" type="password" required><label class="l">كلمة السر الجديدة</label><input name="new" type="password" minlength="6" required><p><button class="btn g">حفظ</button></p></form></div>`};
+V.profile=async()=>{if(!me)return '<div class="note">سجّل دخول الأول</div>';return `<h2 style="margin-top:0">👤 حسابي</h2><div class="card"><p><b>${esc(me.name)}</b> <span class="bd">${adm()?"مدير":"طالب"}</span></p><a class="btn o" href="#/my">🏆 نتائجي</a></div>${profAv()}<div class="card"><h3 style="margin-top:0">🔑 تغيير كلمة السر</h3><form data-f="pw"><label class="l">كلمة السر الحالية</label><input name="old" type="password" required><label class="l">كلمة السر الجديدة</label><input name="new" type="password" minlength="6" required><p><button class="btn g">حفظ</button></p></form></div>`};
 V.dash=async()=>{if(!adm())return DENY;const d=await api("/api/admin/stats"),u=d.users,a=d.attempts,e=d.exams,f=d.files,
  lbl=[6,5,4,3,2,1,0].map(i=>new Date(Date.now()-i*864e5).toLocaleDateString("ar-EG",{weekday:"short"})),nf=(f.pdf||0)+(f.pptx||0)+(f.audio||0)+(f.image||0);
  return '<h2 style="margin-top:0">📊 لوحة التحكم</h2><div class="stats">'
@@ -319,7 +332,7 @@ V.users=async()=>{if(!adm())return DENY;UL=await api("/api/admin/users");const o
  +UL.map(x=>`<tr data-s="${esc((x.name+" "+x.email).toLowerCase())}"><td><b>${esc(x.name)}</b>${x.banned?' <span class="bd r">🚫 موقوف</span>':""}<br><small class="mut" dir="ltr">${esc(x.email)}</small></td><td><span class="bd ${x.role==="admin"?"":"g"}">${x.role==="admin"?"مدير":"طالب"}</span></td><td>${ago(x.last_seen)}</td><td>${x.created?fmt(x.created):"—"}</td><td>${x.att}${x.avg!=null?` • متوسط ${x.avg}%`:""}</td><td><button class="btn o" data-a="edituser" data-id="${x.id}">✏️ تعديل</button></td></tr>`).join("")+"</tbody></table></div>"};
 function openUser(u){const d=$("#userD"),f=d.querySelector("form"),g=n=>f.elements.namedItem(n);f.dataset.id=u?u.id:"";$("#userT").textContent=u?"تعديل المستخدم":"مستخدم جديد";
  g("name").value=u?u.name:"";g("email").value=u?u.email:"";g("password").value="";g("password").required=!u;g("role").value=u?u.role:"student";g("banned").checked=!!(u&&u.banned);
- $("#pwHint").textContent=u?"(سيبها فاضية لو مش عايز تغيّرها)":"(6 أحرف على الأقل)";$("#delU").style.display=u?"block":"none";$("#userM").textContent="";d.showModal()}
+ $("#pwHint").textContent=u?"(سيبها فاضية لو مش عايز تغيّرها)":"(6 أحرف على الأقل)";$("#delU").style.display=u?"block":"none";$("#delAv").style.display=u&&u.avatar?"block":"none";$("#userM").textContent="";d.showModal()}
 V.results=async()=>{if(!adm())return DENY;const l=await api("/api/admin/attempts");
  return `<h2 style="margin-top:0">📈 كل النتائج (آخر ${l.length} محاولة)</h2><input data-filter="rt" placeholder="🔍 ابحث باسم الطالب أو الامتحان…"><div class="card tw" style="margin-top:10px"><table id="rt"><thead><tr><th>الطالب</th><th>الامتحان</th><th>الدرجة</th><th>النسبة</th><th>ترك الصفحة</th><th>التاريخ</th><th></th></tr></thead><tbody>`
  +l.map(a=>`<tr data-s="${esc((a.name+" "+a.email+" "+a.title).toLowerCase())}"><td>${esc(a.name)}<br><small class="mut" dir="ltr">${esc(a.email)}</small></td><td>${esc(a.title)}</td><td>${a.finished?a.score+" / "+a.total:"لم يسلّم"}</td><td>${a.finished&&a.total?Math.round(a.score/a.total*100)+"%":"-"}</td><td>${a.switches}</td><td>${fmt(a.started)}</td><td><button class="btn r" data-a="delatt" data-id="${a.id}" title="حذف المحاولة عشان الطالب يمتحن تاني">🗑</button></td></tr>`).join("")+"</tbody></table></div>"};
@@ -342,6 +355,10 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
   else if(a==="logout"){apStop();await send("POST","/api/logout");location.hash="#/";await loadMe()}
   else if(a==="start"){if(!me){alert("سجّل دخول الأول");return}const cd=$("#xcode"),d=await send("POST","/api/exams/"+id+"/start",{code:cd?cd.value:""});location.hash="#/take/"+d.id}
   else if(a==="pick"){pickAns(+b.dataset.q,+b.dataset.o)}
+  else if(a==="pickphoto"){$("#pfPhoto").click()}
+  else if(a==="delphoto"){if(confirm("تمسح صورتك؟")){await api("/api/me/avatar",{method:"DELETE"});await loadMe()}}
+  else if(a==="hidenudge"){try{localStorage.setItem("noAvNudge","1")}catch(x){}const n=$("#avNudge");if(n)n.remove()}
+  else if(a==="deluseravatar"){const uid=$("#userD form").dataset.id;if(uid&&confirm("تمسح صورة المستخدم ده؟")){await api("/api/admin/users/"+uid+"/avatar",{method:"DELETE"});$("#userD").close();route()}}
   else if(a==="qpdf"){await qbPdf(+id||0,b.dataset.ans==="1",b)}
   else if(a==="mvi"){const el=b.closest(".fr"),d=+b.dataset.d;let s=el;do{s=d<0?s.previousElementSibling:s.nextElementSibling}while(s&&s.dataset.t!==el.dataset.t);if(!s)return;b.disabled=true;try{await send("POST","/api/admin/items/"+id+"/move",{dir:d});d<0?s.before(el):s.after(el);el.scrollIntoView({block:"nearest"})}finally{b.disabled=false}}
   else if(a==="flag"){const q=TK.qs[TK.i];TK.fl[q.id]=!TK.fl[q.id];drawQ()}
@@ -381,7 +398,7 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
  }catch(err){alert(err.message)}});
 document.addEventListener("submit",async e=>{const f=e.target,k=f.dataset.f;if(!k)return;e.preventDefault();const o=Object.fromEntries(new FormData(f)),id=f.dataset.id;
  try{
-  if(k==="auth"){try{await send("POST",mode==="login"?"/api/login":"/api/register",o);$("#authD").close();f.reset();await loadMe()}catch(err){$("#authM").textContent=err.message}}
+  if(k==="auth"){try{if(mode!=="login"&&REG_PHOTO)o.photo=REG_PHOTO;await send("POST",mode==="login"?"/api/login":"/api/register",o);REG_PHOTO=null;const pv=$("#regPv");if(pv){pv.style.backgroundImage="";pv.textContent="+"}$("#authD").close();f.reset();await loadMe()}catch(err){$("#authM").textContent=err.message}}
   else if(k==="exam"){o.show_ans=f.show_ans.checked;o.opens=o.opens?new Date(o.opens).getTime():0;o.closes=o.closes?new Date(o.closes).getTime():0;o.publish_at=o.publish_at?new Date(o.publish_at).getTime():0;if(id){await send("PUT","/api/admin/exams/"+id,o);alert("تم الحفظ ✔")}else{const d=await send("POST","/api/admin/exams",o);location.hash="#/admin/exam/"+d.id}}
   else if(k==="folder"){await send("POST","/api/admin/folders",{parent:+id,title:o.title});route()}
   else if(k==="file"){const fs=[...f.elements.namedItem("file").files];if(!fs.length)return;upAdd(+id,fs,(o.title||"").trim());f.reset();
@@ -462,6 +479,10 @@ async function drEnd(e,cancel){if(!DR||e.pointerId!==DR.pid)return;const d=DR;DR
  try{await send("POST","/api/admin/items/order",{ids});toast("تم حفظ الترتيب ✔")}catch(err){alert((err&&err.message)||"حصلت مشكلة في حفظ الترتيب");route()}}
 document.addEventListener("pointerup",e=>drEnd(e,false));document.addEventListener("pointercancel",e=>drEnd(e,true));
 document.addEventListener("contextmenu",e=>{if(e.target.closest(".grip"))e.preventDefault()});
+document.addEventListener("change",async e=>{const t=e.target;
+ if(t.id==="regPhoto"){try{REG_PHOTO=t.files[0]?await imgToJpeg(t.files[0]):null;const pv=$("#regPv");pv.style.backgroundImage=REG_PHOTO?`url(${REG_PHOTO})`:"";pv.textContent=REG_PHOTO?"":"+";$("#authM").textContent=""}catch(err){REG_PHOTO=null;t.value="";$("#authM").textContent=err.message}}
+ else if(t.id==="pfPhoto"){try{const p=await imgToJpeg(t.files[0]);await send("POST","/api/me/avatar",{photo:p});await loadMe()}catch(err){alert(err.message||"حصلت مشكلة في رفع الصورة");t.value=""}}
+ else if(t.id==="honorT"){try{await send("POST","/api/me/honor",{show:t.checked});if(me)me.honor=t.checked}catch(err){t.checked=!t.checked;alert(err.message)}}});
 /* اختصارات الكيبورد أثناء الامتحان: ← التالي، → السابق (الواجهة RTL)، 1-9 لاختيار إجابة */
 document.addEventListener("keydown",e=>{if(!TK||e.ctrlKey||e.metaKey||e.altKey||document.querySelector("dialog[open]"))return;const q=TK.qs[TK.i];
  if(e.key==="ArrowLeft"){e.preventDefault();if(TK.i<TK.qs.length-1){TK.i++;drawQ()}}

@@ -9,7 +9,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,email
 CREATE TABLE IF NOT EXISTS exams(id INTEGER PRIMARY KEY,title TEXT,descr TEXT,minutes INTEGER,pass_pct INTEGER DEFAULT 50,tries INTEGER DEFAULT 1,show_ans INTEGER DEFAULT 1,published INTEGER DEFAULT 0,created INTEGER);
 CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY,exam_id INTEGER,text TEXT,opts TEXT,correct INTEGER,points INTEGER DEFAULT 1,pos INTEGER);
 CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY,exam_id INTEGER,user_id INTEGER,started INTEGER,deadline INTEGER,finished INTEGER,score REAL,total REAL,ord TEXT,answers TEXT DEFAULT '{}',switches INTEGER DEFAULT 0);`);
-['created INTEGER','last_seen INTEGER','banned INTEGER DEFAULT 0'].forEach(c=>{try{db.exec('ALTER TABLE users ADD COLUMN '+c)}catch{}});
+['created INTEGER','last_seen INTEGER','banned INTEGER DEFAULT 0','avatar TEXT','hide_honor INTEGER DEFAULT 0'].forEach(c=>{try{db.exec('ALTER TABLE users ADD COLUMN '+c)}catch{}});
 try{db.exec('ALTER TABLE questions ADD COLUMN expl TEXT')}catch{}
 db.exec('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)');
 const S={name:'Nursing Mode',announce:'',reg:1,maint:0};
@@ -33,12 +33,19 @@ const auth=(q,r,n)=>{try{const t=jwt.verify(q.cookies.t,SECRET),u=db.prepare('SE
 const admin=(q,r,n)=>q.u.role==='admin'?n():r.status(403).json({error:'غير مسموح'});
 const wrap=f=>(q,r,n)=>Promise.resolve().then(()=>f(q,r,n)).catch(e=>{console.error(e);r.status(500).json({error:'خطأ في السيرفر'})});
 
+/* ===== صور الطلاب: الموقع بيصغّر الصورة ويحوّلها JPEG قبل الرفع، والسيرفر بيتأكد منها وبيحفظها باسم عشوائي مايتخمّنش ===== */
+const AV=path.join(DATA,'avatars');fs.mkdirSync(AV,{recursive:true});
+const rmAvatar=u=>{try{if(u&&/^[0-9a-f]{24}$/.test(u.avatar||''))fs.unlinkSync(path.join(AV,u.avatar+'.jpg'))}catch{}};
+const saveAvatar=(uid,data)=>{const m=/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(data||''));if(!m)return null;const buf=Buffer.from(m[1],'base64');
+ if(buf.length<200||buf.length>120000||buf[0]!==0xFF||buf[1]!==0xD8||buf[2]!==0xFF)return null;
+ const name=crypto.randomBytes(12).toString('hex'),old=db.prepare('SELECT avatar FROM users WHERE id=?').get(uid);
+ fs.writeFileSync(path.join(AV,name+'.jpg'),buf);db.prepare('UPDATE users SET avatar=? WHERE id=?').run(name,uid);rmAvatar(old);return name};
 app.post('/api/register',strict,wrap((q,r)=>{
  const name=str(q.body.name,60),email=str(q.body.email,100).toLowerCase(),pw=String(q.body.password||'');
  if(!name||!/^\S+@\S+\.\S+$/.test(email)||pw.length<6)return r.status(400).json({error:'راجع البيانات (كلمة السر 6 أحرف على الأقل)'});
  if(!S.reg&&email!==ADMIN)return r.status(403).json({error:'التسجيل مقفول حاليًا'});
  try{const role=email===ADMIN?'admin':'student',id=db.prepare('INSERT INTO users(name,email,pass,role,created) VALUES(?,?,?,?,?)').run(name,email,bcrypt.hashSync(pw,10),role,Date.now()).lastInsertRowid;
-  sign(r,{id});r.json({user:{name,role}})}catch{r.status(400).json({error:'الإيميل ده مسجّل قبل كده'})}}));
+  let av=null;try{if(q.body.photo)av=saveAvatar(id,q.body.photo)}catch{}sign(r,{id});r.json({user:{name,role,avatar:av,honor:true}})}catch{r.status(400).json({error:'الإيميل ده مسجّل قبل كده'})}}));
 app.post('/api/login',strict,wrap((q,r)=>{
  const u=db.prepare('SELECT * FROM users WHERE email=?').get(str(q.body.email,100).toLowerCase());
  if(!u||!bcrypt.compareSync(String(q.body.password||''),u.pass))return r.status(400).json({error:'الإيميل أو كلمة السر غلط'});
@@ -46,7 +53,14 @@ app.post('/api/login',strict,wrap((q,r)=>{
  if(u.email===ADMIN&&u.role!=='admin'){db.prepare("UPDATE users SET role='admin' WHERE id=?").run(u.id);u.role='admin'}
  sign(r,u);r.json({user:{name:u.name,role:u.role}})}));
 app.post('/api/logout',(q,r)=>{r.clearCookie('t');r.json({ok:1})});
-app.get('/api/me',(q,r)=>{try{const t=jwt.verify(q.cookies.t,SECRET),u=db.prepare('SELECT id,name,role,banned,last_seen FROM users WHERE id=?').get(t.id);if(u&&!u.banned){touch(u);r.json({user:{name:u.name,role:u.role}})}else r.json({user:null})}catch{r.json({user:null})}});
+app.get('/api/me',(q,r)=>{try{const t=jwt.verify(q.cookies.t,SECRET),u=db.prepare('SELECT id,name,role,banned,last_seen,avatar,hide_honor FROM users WHERE id=?').get(t.id);if(u&&!u.banned){touch(u);r.json({user:{name:u.name,role:u.role,avatar:u.avatar||null,honor:!u.hide_honor}})}else r.json({user:null})}catch{r.json({user:null})}});
+app.post('/api/me/avatar',auth,strict,wrap((q,r)=>{const a=saveAvatar(q.u.id,q.body.photo);if(!a)return r.status(400).json({error:'الصورة مش مقبولة، جرّب صورة تانية'});r.json({avatar:a})}));
+app.delete('/api/me/avatar',auth,wrap((q,r)=>{rmAvatar(db.prepare('SELECT avatar FROM users WHERE id=?').get(q.u.id));db.prepare('UPDATE users SET avatar=NULL WHERE id=?').run(q.u.id);r.json({ok:1})}));
+app.post('/api/me/honor',auth,wrap((q,r)=>{db.prepare('UPDATE users SET hide_honor=? WHERE id=?').run(q.body.show?0:1,q.u.id);r.json({ok:1})}));
+app.get('/api/avatar/:f',(q,r)=>{const m=/^([0-9a-f]{24})\.jpg$/.exec(q.params.f);if(!m)return r.sendStatus(404);r.sendFile(path.join(AV,m[1]+'.jpg'),{maxAge:'365d',immutable:true},e=>{if(e&&!r.headersSent)r.sendStatus(404)})});
+/* لوحة الشرف: أعلى 10 طلاب بمتوسط أفضل درجة في كل امتحان (الأعلى متوسط، وعند التعادل الأكتر امتحانات ثم الأسرع). الطالب يقدر يخفي نفسه من حسابه */
+app.get('/api/honor',wrap((q,r)=>{const rows=db.prepare(`SELECT u.id,u.name,u.avatar,COUNT(*) AS n,ROUND(AVG(b.pct),1) AS avg,SUM(b.secs) AS secs FROM (SELECT a.user_id,a.exam_id,MAX(CASE WHEN a.total>0 THEN a.score*100.0/a.total ELSE 0 END) AS pct,MIN(a.finished-a.started) AS secs FROM attempts a WHERE a.finished IS NOT NULL GROUP BY a.user_id,a.exam_id) b JOIN users u ON u.id=b.user_id WHERE u.role='student' AND IFNULL(u.banned,0)=0 AND IFNULL(u.hide_honor,0)=0 GROUP BY u.id HAVING AVG(b.pct)>0 ORDER BY avg DESC,n DESC,secs ASC LIMIT 10`).all();
+ r.json(rows.map((x,i)=>({rank:i+1,name:String(x.name||'').trim().split(/\s+/).slice(0,2).join(' '),avatar:x.avatar||null,avg:x.avg,n:x.n})))}));
 app.post('/api/me/password',auth,strict,wrap((q,r)=>{const u=db.prepare('SELECT pass FROM users WHERE id=?').get(q.u.id),np=String(q.body.new||'');
  if(!bcrypt.compareSync(String(q.body.old||''),u.pass))return r.status(400).json({error:'كلمة السر الحالية غلط'});
  if(np.length<6)return r.status(400).json({error:'كلمة السر الجديدة 6 أحرف على الأقل'});
@@ -296,7 +310,7 @@ app.get('/api/admin/stats',auth,admin,wrap((q,r)=>{
   recentUsers:db.prepare('SELECT id,name,email,created,last_seen FROM users ORDER BY id DESC LIMIT 8').all(),
   recentAttempts:db.prepare('SELECT u.name,e.title,a.score,a.total,a.finished FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id ORDER BY a.id DESC LIMIT 8').all()})}));
 app.get('/api/admin/users',auth,admin,wrap((q,r)=>{const s='%'+str(q.query.q,60).replace(/[%_]/g,'')+'%';
- r.json(db.prepare("SELECT u.id,u.name,u.email,u.role,u.created,u.last_seen,u.banned,(SELECT COUNT(*) FROM attempts WHERE user_id=u.id) AS att,(SELECT ROUND(AVG(a.score*100.0/a.total)) FROM attempts a WHERE a.user_id=u.id AND a.finished IS NOT NULL AND a.total>0) AS avg FROM users u WHERE u.name LIKE ? OR u.email LIKE ? ORDER BY u.id DESC LIMIT 3000").all(s,s))}));
+ r.json(db.prepare("SELECT u.id,u.name,u.email,u.role,u.created,u.last_seen,u.banned,u.avatar,(SELECT COUNT(*) FROM attempts WHERE user_id=u.id) AS att,(SELECT ROUND(AVG(a.score*100.0/a.total)) FROM attempts a WHERE a.user_id=u.id AND a.finished IS NOT NULL AND a.total>0) AS avg FROM users u WHERE u.name LIKE ? OR u.email LIKE ? ORDER BY u.id DESC LIMIT 3000").all(s,s))}));
 app.get('/api/admin/users.csv',auth,admin,wrap((q,r)=>{const d=t=>t?new Date(t).toLocaleString('ar-EG'):'';
  const rows=db.prepare('SELECT name,email,role,created,last_seen,banned FROM users ORDER BY id').all();
  r.type('text/csv; charset=utf-8').set('Content-Disposition','attachment; filename="users.csv"').send('\ufeff'+['الاسم,الإيميل,الصلاحية,تاريخ التسجيل,آخر ظهور,موقوف'].concat(rows.map(x=>[x.name,x.email,x.role==='admin'?'مدير':'طالب',d(x.created),d(x.last_seen),x.banned?'نعم':''].map(csvCell).join(','))).join('\n'))}));
@@ -310,8 +324,9 @@ app.put('/api/admin/users/:id',auth,admin,wrap((q,r)=>{const id=+q.params.id,u=d
  if(id===q.u.id&&(role!=='admin'||banned))return r.status(400).json({error:'مينفعش تشيل صلاحية المدير من نفسك أو توقف حسابك'});
  if(u.email===ADMIN&&(role!=='admin'||banned))return r.status(400).json({error:'ده حساب المدير الأساسي ومينفعش يتوقف أو يتحوّل لطالب'});
  try{db.prepare('UPDATE users SET name=?,email=?,role=?,banned=? WHERE id=?').run(name,email,role,banned,id);if(pw)db.prepare('UPDATE users SET pass=? WHERE id=?').run(bcrypt.hashSync(pw,10),id);r.json({ok:1})}catch{r.status(400).json({error:'الإيميل ده مستخدم عند حد تاني'})}}));
+app.delete('/api/admin/users/:id/avatar',auth,admin,wrap((q,r)=>{const u=db.prepare('SELECT avatar FROM users WHERE id=?').get(+q.params.id);if(u){rmAvatar(u);db.prepare('UPDATE users SET avatar=NULL WHERE id=?').run(+q.params.id)}r.json({ok:1})}));
 app.delete('/api/admin/users/:id',auth,admin,wrap((q,r)=>{const id=+q.params.id,u=db.prepare('SELECT * FROM users WHERE id=?').get(id);if(!u)return r.status(404).json({error:'المستخدم مش موجود'});
- if(id===q.u.id||u.email===ADMIN)return r.status(400).json({error:'مينفعش تحذف الحساب ده'});
+ if(id===q.u.id||u.email===ADMIN)return r.status(400).json({error:'مينفعش تحذف الحساب ده'});rmAvatar(u);
  db.prepare('DELETE FROM attempts WHERE user_id=?').run(id);db.prepare('DELETE FROM users WHERE id=?').run(id);r.json({ok:1})}));
 app.get('/api/admin/attempts',auth,admin,wrap((q,r)=>r.json(db.prepare('SELECT a.id,u.name,u.email,e.title,a.started,a.finished,a.score,a.total,a.switches FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id ORDER BY a.id DESC LIMIT 500').all())));
 app.delete('/api/admin/attempts/:id',auth,admin,wrap((q,r)=>{db.prepare('DELETE FROM attempts WHERE id=?').run(q.params.id);r.json({ok:1})}));
