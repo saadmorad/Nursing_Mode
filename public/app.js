@@ -81,7 +81,7 @@ const IC={home:'<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1
  moon:'<path d="M20 14a8 8 0 1 1-10-10 7 7 0 0 0 10 10z"/>',out:'<path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9"/>',
  chev:'<path d="M15 6l-6 6 6 6"/>',lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',unlock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
  edit:'<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',plus:'<path d="M12 5v14M5 12h14"/>',
- clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>'};
+ grip:'<circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/>',up:'<path d="M12 19V5M6 11l6-6 6 6"/>',down:'<path d="M12 5v14M6 13l6 6 6-6"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>'};
 const ico=(n,sz=22)=>`<svg class="ic" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]||""}</svg>`;
 const FTY={pdf:{n:"PDF",c:"#e11d48",i:"pdf",a:"فتح الملف"},audio:{n:"صوت",c:"#7c3aed",i:"audio",a:"تشغيل"},video:{n:"فيديو",c:"#0284c7",i:"video",a:"مشاهدة"},image:{n:"صورة",c:"#059669",i:"image",a:"عرض"},pptx:{n:"عرض تقديمي",c:"#ea580c",i:"ppt",a:"تحميل"},exam:{n:"امتحان",c:"#2f4bd8",i:"exam",a:"ادخل الامتحان"}};
 const ICON={pdf:"📄",pptx:"📊",audio:"🎧",image:"🖼️",video:"🎬"};
@@ -92,10 +92,10 @@ const fileCard=(i,adm,showPath)=>{const u="/files/"+i.file,T=FTY[i.type]||{n:"م
  const dl=canDl&&i.file?`<a class="btn o sm" href="${u}?dl=1" title="تحميل">${ico("dl",18)}<span class="hsm2">تحميل</span></a>`:"";
  const P=(act,at)=>`<button class="btn fp" data-a="${act}" ${at}>${ico(act==="openpdf"?"book":act==="openimg"?"image":"play",20)}<span>${T.a}</span></button>`;
  const acts=me?(i.type==="pptx"?(canDl?`<a class="btn fp" href="${u}?dl=1">${ico("dl",20)}<span>تحميل</span></a>`:'<small class="mut">غير متاح للتحميل</small>'):i.type==="audio"?P("playaudio",`data-u="${u}" data-t="${t}" data-dl="${dl0}"`)+dl:i.type==="video"?(i.url?P("playvideo",`data-yt="${esc(i.url.slice(3))}" data-t="${t}"`):P("playvideo",`data-u="${u}" data-t="${t}" data-dl="${dl0}"`)+dl):i.type==="image"?P("openimg",`data-u="${u}" data-t="${t}" data-dl="${dl0}"`)+dl:i.type==="pdf"?P("openpdf",`data-u="${u}" data-t="${t}" data-dl="${dl0}"`)+dl:`<a class="btn fp" target="_blank" rel="noopener" href="${u}">${ico("files",20)}<span>فتح</span></a>${dl}`):'<button class="btn o fp" data-a="needlogin"><span>سجّل دخول لفتح الملف</span></button>';
- const adminBtns=adm?`<div class="fadm">${i.file&&i.type!=="pptx"?`<button class="ib2" data-a="togdl" data-id="${i.id}" data-on="${i.allow_dl===0?1:0}" title="${i.allow_dl===0?"التحميل مقفول للطلاب — اضغط لفتحه":"التحميل مفتوح للطلاب — اضغط لقفله"}">${ico(i.allow_dl===0?"lock":"unlock",18)}</button>`:""}<button class="ib2" data-a="reni" data-id="${i.id}" data-t="${t}" title="تعديل الاسم">${ico("edit",18)}</button><button class="ib2 red" data-a="deli" data-id="${i.id}" title="حذف">${ico("trash",18)}</button></div>`:"";
+ const adminBtns=adm?`<div class="fadm">${showPath?"":`<button type="button" class="ib2 grip" title="اسحب لتغيير الترتيب" aria-label="اسحب لتغيير الترتيب">${ico("grip",18)}<span>اسحب</span></button><button class="ib2" data-a="mvi" data-d="-1" data-id="${i.id}" title="نقل لفوق" aria-label="نقل لفوق">${ico("up",18)}</button><button class="ib2" data-a="mvi" data-d="1" data-id="${i.id}" title="نقل لتحت" aria-label="نقل لتحت">${ico("down",18)}</button>`}${i.file&&i.type!=="pptx"?`<button class="ib2" data-a="togdl" data-id="${i.id}" data-on="${i.allow_dl===0?1:0}" title="${i.allow_dl===0?"التحميل مقفول للطلاب — اضغط لفتحه":"التحميل مفتوح للطلاب — اضغط لقفله"}">${ico(i.allow_dl===0?"lock":"unlock",18)}</button>`:""}<button class="ib2" data-a="reni" data-id="${i.id}" data-t="${t}" title="تعديل الاسم">${ico("edit",18)}</button><button class="ib2 red" data-a="deli" data-id="${i.id}" title="حذف">${ico("trash",18)}</button></div>`:"";
  const thumb=me&&i.type==="image"&&i.file?`<img class="tb thumb" loading="lazy" src="${u}" alt="">`:`<div class="tb" style="--c:${T.c}">${ico(T.i,26)}</div>`;
  const where=showPath&&i.path?`<a class="fpath" href="#/lib/${i.folder}">${ico("folder",14)} ${esc(i.path)}</a>`:"";
- return `<div class="fr" data-t="${i.type}">${thumb}<div class="fi"><div class="ft">${t}</div><div class="fm"><span class="tg" style="--c:${T.c}">${T.n}</span>${where}</div></div><div class="fa">${acts}</div>${adminBtns}</div>`};
+ return `<div class="fr" data-t="${i.type}" data-id="${i.id}">${thumb}<div class="fi"><div class="ft">${t}</div><div class="fm"><span class="tg" style="--c:${T.c}">${T.n}</span>${where}</div></div><div class="fa">${acts}</div>${adminBtns}</div>`};
 async function libData(id){const d=await api("/api/lib?parent="+id),adm=me&&me.role==="admin",ex=adm&&id>0?await api("/api/admin/exams"):[];
  const fg=d.folders.length?'<div class="fg">'+d.folders.map(f=>`<div class="fc"><a class="fca" href="#/lib/${f.id}"><span class="fci">${ico("folder",26)}</span><span class="fct">${esc(f.title)}</span><span class="fcm">${f.sub?f.sub+" قسم • ":""}${f.files} ملف</span></a>`+(adm?`<div class="fadm"><button class="ib2" data-a="renf" data-id="${f.id}" data-t="${esc(f.title)}" title="تعديل الاسم">${ico("edit",18)}</button><button class="ib2 red" data-a="delf" data-id="${f.id}" title="حذف">${ico("trash",18)}</button></div>`:"")+"</div>").join("")+"</div>":(id?"":'<div class="note">لسه مفيش أقسام</div>');
  const rows=d.items.map(i=>i.type!=="exam"?fileCard(i,adm):`<div class="fr" data-t="exam"><div class="tb" style="--c:#2f4bd8">${ico("exam",26)}</div><div class="fi"><div class="ft">${esc(i.title)}${i.published?"":" <small>(مخفي)</small>"}</div><div class="fm"><span class="tg" style="--c:#2f4bd8">امتحان</span><span class="mut">${ico("clock",14)} ${i.minutes} دقيقة • ${i.qn} سؤال</span></div></div><div class="fa"><a class="btn fp g" href="#/exam/${i.exam_id}"><span>ادخل الامتحان</span></a></div>${adm?`<div class="fadm"><button class="ib2 red" data-a="deli" data-id="${i.id}" title="حذف">${ico("trash",18)}</button></div>`:""}</div>`).join("");
@@ -109,15 +109,9 @@ V.lib=async id=>{const {d,html}=await libData(id),t=d.path[d.path.length-1];if(!
  return `<div class="crumb"><a href="#/">الرئيسية</a>`+d.path.map(x=>`<span>${ico("chev",14)}</span><a href="#/lib/${x.id}">${esc(x.title)}</a>`).join("")+`</div><h2 style="margin-top:6px">${esc(t.title)}</h2>`+html};
 const examCard=e=>`<div class="card xc"><div class="xh"><span class="tb" style="--c:#2f4bd8">${ico("exam",24)}</span><h3>${esc(e.title)}</h3></div>${e.descr?`<p class="mut">${esc(e.descr)}</p>`:""}<div class="xm"><span>${ico("clock",16)} ${e.minutes} دقيقة</span><span>${ico("qa",16)} ${e.qn} سؤال</span><span>${ico("check",16)} النجاح ${e.pass_pct}%</span></div><a class="btn fp" href="#/exam/${e.id}"><span>التفاصيل والبدء</span></a></div>`;
 const shead=(t,h)=>`<div class="sh"><h2>${t}</h2>${h?`<a href="${h}">عرض الكل ${ico("chev",16)}</a>`:""}</div>`;
-V.home=async()=>{const [l,fl,lib]=await Promise.all([api("/api/exams"),api("/api/files?limit=6"),libData(0)]);
- const c=fl.counts||{},nm=me?esc(me.name.trim().split(/\s+/)[0]):"",rc=(()=>{try{return JSON.parse(localStorage.getItem("recent")||"[]")[0]}catch(e){return null}})();
- const tile=(h,ic,col,t,sub)=>`<a class="qt" href="${h}" style="--c:${col}"><span class="qti">${ico(ic,28)}</span><b>${t}</b><small>${sub}</small></a>`;
- const T=rc&&FTY[rc.type];
- const cont=T?shead("كمّل من حيث وقفت")+`<div class="fr cont" data-t="${rc.type}"><div class="tb" style="--c:${T.c}">${ico(T.i,26)}</div><div class="fi"><div class="ft">${esc(rc.title)}</div><div class="fm"><span class="tg" style="--c:${T.c}">${T.n}</span></div></div><div class="fa"><button class="btn fp" data-a="${rc.a}"${rc.u?` data-u="${esc(rc.u)}"`:""}${rc.yt?` data-yt="${esc(rc.yt)}"`:""} data-t="${esc(rc.title)}" data-dl="${rc.dl||"1"}">${ico(rc.a==="openpdf"?"book":"play",20)}<span>${T.a}</span></button></div></div>`:"";
- return `<section class="hh"><div><h1>${me?"أهلاً "+nm+" 👋":"أهلاً بيك 👋"}</h1><p>كل ملفاتك ومحاضراتك وامتحاناتك في مكان واحد</p></div><form data-f="search" class="sb2">${ico("search",20)}<input name="q" placeholder="ابحث عن ملف أو محاضرة أو امتحان…" required minlength="2"><button class="btn">بحث</button></form></section>`
- +`<div class="qts">`+tile("#/files/pdf","pdf","#e11d48","ملفات PDF",(c.pdf||0)+" ملف")+tile("#/files/audio","audio","#7c3aed","التسجيلات الصوتية",(c.audio||0)+" تسجيل")+tile("#/files/video","video","#0284c7","فيديوهات الشرح",(c.video||0)+" فيديو")+tile("#/qb","qa","#059669","بنك الأسئلة","حل وشوف النسب")+tile("#/exams","exam","#2f4bd8","الامتحانات",l.length+" امتحان")+tile(me?"#/my":"#/files","trophy","#d97706",me?"نتائجي":"كل الملفات",me?"شوف درجاتك":"تصفّح الكل")+`</div>`
- +cont+shead("الأقسام الدراسية")+lib.html+shead("آخر الملفات اللي اتضافت","#/files")+(fl.items.map(i=>fileCard(i,false,true)).join("")||'<div class="note">لسه مفيش ملفات</div>')
- +shead("الامتحانات المتاحة","#/exams")+'<div class="grid">'+(l.slice(0,6).map(examCard).join("")||'<div class="note">لسه مفيش امتحانات منشورة</div>')+"</div>"};
+V.home=async()=>{const lib=await libData(0),nm=me?esc(me.name.trim().split(/\s+/)[0]):"";
+ return `<section class="hh"><div><h1>${me?"أهلاً "+nm+" 👋":"أهلاً بيك 👋"}</h1><p>اختار القسم الدراسي</p></div><form data-f="search" class="sb2">${ico("search",20)}<input name="q" placeholder="ابحث عن ملف أو محاضرة أو امتحان…" required minlength="2"><button class="btn">بحث</button></form></section>`
+ +shead("الأقسام الدراسية")+lib.html.replace(/<h3[^>]*>الملفات والمحتوى<\/h3>/,"")};
 const FKINDS=[["all","الكل"],["pdf","PDF"],["audio","صوت"],["video","فيديو"],["image","صور"],["pptx","عروض"]];
 V.files=async(type,q)=>{type=FKINDS.some(k=>k[0]===type)?type:"all";q=(q||"").trim();
  const d=await api("/api/files?limit=30"+(type!=="all"?"&type="+type:"")+(q?"&q="+encodeURIComponent(q):"")),tot=Object.values(d.counts||{}).reduce((a,b)=>a+b,0);
@@ -242,6 +236,7 @@ V.qb=async id=>{const d=await api("/api/qb?parent="+id),adm=me&&me.role==="admin
  const crumb='<p class="mut"><a href="#/qb">بنك الأسئلة</a>'+d.path.map(x=>` › <a href="#/qb/${x.id}">${esc(x.title)}</a>`).join("")+"</p>";
  const fg=d.folders.length?'<div class="grid">'+d.folders.map(f=>`<div class="card"><a href="#/qb/${f.id}" style="text-decoration:none;color:inherit"><div style="font-size:34px">📚</div><h3 style="margin:4px 0">${esc(f.title)}</h3><small class="mut">${f.sub?f.sub+" قسم • ":""}${f.qn} سؤال</small></a>`+(adm?`<p><button class="btn o" data-a="renqf" data-id="${f.id}" data-t="${esc(f.title)}">✏️ تعديل الاسم</button> <button class="btn r" data-a="delqf" data-id="${f.id}">🗑</button></p>`:"")+"</div>").join("")+"</div>":(id?"":'<div class="note">لسه مفيش أقسام في بنك الأسئلة</div>');
  let qh="";
+ const dlBox=me&&(d.total||d.folders.length)?`<div class="card row" id="pqdl"><span><b>⬇ تحميل ${id?"الأسئلة":"بنك الأسئلة"} كملف PDF</b><br><small class="mut">اختار النسخة اللي تناسبك</small></span><span><button class="btn" data-a="qpdf" data-id="${id}" data-ans="0">الأسئلة فقط</button> <button class="btn o" data-a="qpdf" data-id="${id}" data-ans="1">بالإجابات والشرح</button></span></div>`:"";
  if(id&&d.total){if(!me)qh=`<div class="note">سجّل دخول علشان تحل الأسئلة (${d.total} سؤال)<br><br><button class="btn" data-a="auth" data-m="login">دخول</button></div>`;
   else qh=(!adm?`<div class="card" id="pqsum">${pqSum()}</div>`:"")+d.questions.map((q,k)=>pqHtml(q,k,adm)).join("")}
  else if(id&&!d.folders.length)qh='<div class="note">لسه مفيش أسئلة هنا</div>';
@@ -249,7 +244,7 @@ V.qb=async id=>{const d=await api("/api/qb?parent="+id),adm=me&&me.role==="admin
   +(id?`<hr><form data-f="pqq" data-id="${id}"><label class="l">❓ إضافة سؤال</label><textarea name="text" rows="2" placeholder="نص السؤال" required></textarea>`+[1,2,3,4,5,6].map(n=>`<input name="o${n}" placeholder="الخيار ${n}${n>2?" (اختياري)":""}" ${n<3?"required":""} style="margin-top:6px">`).join("")
    +`<label class="l">الإجابة الصح</label><select name="correct">${[0,1,2,3,4,5].map(n=>`<option value="${n}">الخيار ${n+1}</option>`).join("")}</select><label class="l">شرح الإجابة (اختياري)</label><textarea name="expl" rows="2"></textarea><p><button class="btn g">إضافة السؤال</button></p></form>`
    +`<hr><form data-f="pqimp" data-id="${id}"><label class="l">📥 إضافة أسئلة كتير مرة واحدة</label><textarea name="text" rows="6" dir="auto" placeholder="عدد عظام الجمجمة؟ | 20 | 22 | 24 | 2 ## الجمجمة فيها 22 عظمة&#10;عاصمة مصر؟ | القاهرة | أسوان | 1" required></textarea><p class="mut" style="font-size:13px">كل سطر سؤال: السؤال | خيار 1 | خيار 2 | ... | رقم الإجابة الصح، وتقدر تضيف شرح بعد علامة ## (اختياري).</p><p><button class="btn g">استيراد</button></p></form>`:"")+"</div>":"";
- return crumb+`<h2 style="margin-top:0">${esc(cur?cur.title:"❓ بنك الأسئلة")}</h2>`+fg+qh+forms};
+ return crumb+`<h2 style="margin-top:0">${esc(cur?cur.title:"❓ بنك الأسئلة")}</h2>`+dlBox+fg+qh+forms};
 const qAdm=x=>{const s=x.st||{n:0,ok:0},pc=s.n?Math.round(s.ok/s.n*100):0,ex=x.expl?`<div class="note" style="margin:8px 0">💡 ${esc(x.expl)}</div>`:"";
  return (s.n?`<br><small class="mut">📊 ${pc}% جاوبوا صح (${s.ok} من ${s.n})${s.n>=5&&pc<40?" ⚠️ سؤال صعب":""}</small>`:"")+ex
  +`<details class="qed"><summary class="btn o">✏️ تعديل</summary><form data-f="qe" data-id="${x.id}"><label class="l">نص السؤال</label><textarea name="text" rows="2" required>${esc(x.text)}</textarea>`
@@ -346,6 +341,8 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
   else if(a==="logout"){apStop();await send("POST","/api/logout");location.hash="#/";await loadMe()}
   else if(a==="start"){if(!me){alert("سجّل دخول الأول");return}const cd=$("#xcode"),d=await send("POST","/api/exams/"+id+"/start",{code:cd?cd.value:""});location.hash="#/take/"+d.id}
   else if(a==="pick"){pickAns(+b.dataset.q,+b.dataset.o)}
+  else if(a==="qpdf"){await qbPdf(+id||0,b.dataset.ans==="1",b)}
+  else if(a==="mvi"){const el=b.closest(".fr"),d=+b.dataset.d;let s=el;do{s=d<0?s.previousElementSibling:s.nextElementSibling}while(s&&s.dataset.t!==el.dataset.t);if(!s)return;b.disabled=true;try{await send("POST","/api/admin/items/"+id+"/move",{dir:d});d<0?s.before(el):s.after(el);el.scrollIntoView({block:"nearest"})}finally{b.disabled=false}}
   else if(a==="flag"){const q=TK.qs[TK.i];TK.fl[q.id]=!TK.fl[q.id];drawQ()}
   else if(a==="fgo"){$("#finD").close();TK.i=+b.dataset.k;drawQ()}else if(a==="fin_no"){$("#finD").close()}else if(a==="fin_ok"){await finish(false)}
   else if(a==="rvf"){$("#rvl").dataset.f=b.dataset.f;document.querySelectorAll('.chp[data-a="rvf"]').forEach(c=>c.classList.toggle("on",c===b))}
@@ -404,6 +401,66 @@ document.addEventListener("submit",async e=>{const f=e.target,k=f.dataset.f;if(!
   else if(k==="pw"){await send("POST","/api/me/password",o);f.reset();alert("تم تغيير كلمة السر ✔")}
   else if(k==="imp"){const d=await send("POST","/api/admin/exams/"+id+"/import",{text:o.text});alert(`تم استيراد ${d.ok} سؤال`+(d.bad?` وتم تجاهل ${d.bad} سطر غير صحيح`:""));route()}
  }catch(err){alert(err.message)}});
+/* تحميل بنك الأسئلة كملف PDF: بنرسم الصفحات على canvas (عشان الخط العربي يتشكّل صح) ونحطها في ملف PDF بسيط من غير مكتبات خارجية */
+function pdfFromJpegs(jp,W,H){const enc=new TextEncoder(),parts=[],offs=[];let len=0;
+ const add=x=>{const b=typeof x==="string"?enc.encode(x):x;parts.push(b);len+=b.length},obj=(n,body)=>{offs[n]=len;add(n+" 0 obj\n"+body+"\nendobj\n")};
+ const n=jp.length;add("%PDF-1.4\n");obj(1,"<</Type/Catalog/Pages 2 0 R>>");obj(2,"<</Type/Pages/Count "+n+"/Kids["+jp.map((_,k)=>(3+3*k)+" 0 R").join(" ")+"]>>");
+ jp.forEach((j,k)=>{const p=3+3*k,c=p+1,im=p+2,cs="q 595 0 0 842 0 0 cm /Im0 Do Q";
+  obj(p,"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</Im0 "+im+" 0 R>>>>/Contents "+c+" 0 R>>");
+  obj(c,"<</Length "+cs.length+">>\nstream\n"+cs+"\nendstream");
+  offs[im]=len;add(im+" 0 obj\n<</Type/XObject/Subtype/Image/Width "+W+"/Height "+H+"/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length "+j.length+">>\nstream\n");add(j);add("\nendstream\nendobj\n")});
+ const tot=3*n+3,xr=len;let x="xref\n0 "+tot+"\n0000000000 65535 f \n";for(let i=1;i<tot;i++)x+=String(offs[i]).padStart(10,"0")+" 00000 n \n";
+ add(x+"trailer\n<</Size "+tot+"/Root 1 0 R>>\nstartxref\n"+xr+"\n%%EOF");return new Blob(parts,{type:"application/pdf"})}
+async function buildQbPdf(d,ans){const W=1190,H=1684,M=72,CW=W-2*M,LIM=H-110,FF="Cairo,Tahoma,Arial,sans-serif",S=(ST&&ST.name)||"بنك الأسئلة",LT="أبجدهوزحط",R=W-M,TX=R-62,TW=CW-62;
+ try{await Promise.all([document.fonts.load("400 24px Cairo","ابجد"),document.fonts.load("700 24px Cairo","ابجد")])}catch(e){}
+ const cv=document.createElement("canvas");cv.width=W;cv.height=H;const cx=cv.getContext("2d"),jp=[];let y=M,pn=0;
+ const fnt=(w,s)=>w+" "+s+"px "+FF,rr=(x,yy,w,h,r)=>{cx.beginPath();cx.roundRect?cx.roundRect(x,yy,w,h,r):cx.rect(x,yy,w,h);cx.fill()};
+ const jpg=()=>{cx.direction="rtl";cx.textAlign="center";cx.textBaseline="top";cx.font=fnt("400",20);cx.fillStyle="#94a3b8";cx.fillText(S+" • صفحة "+(++pn),W/2,H-62);
+  const b=atob(cv.toDataURL("image/jpeg",.82).split(",")[1]),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);jp.push(u)};
+ const np=first=>{if(!first)jpg();cx.fillStyle="#fff";cx.fillRect(0,0,W,H);cx.direction="rtl";cx.textBaseline="top";y=M};
+ const wrap=(t,f,mw)=>{cx.font=f;const out=[];String(t).split("\n").forEach(par=>{const ws=par.split(/\s+/).filter(Boolean);let cur="";for(const w of ws){const t2=cur?cur+" "+w:w;if(!cur||cx.measureText(t2).width<=mw)cur=t2;else{out.push(cur);cur=w}}out.push(cur)});return out};
+ const put=(lines,f,col,xr,lh)=>{for(const l of lines){if(y+lh>LIM)np();cx.font=f;cx.fillStyle=col;cx.textAlign="right";cx.fillText(l,xr,y+4);y+=lh}};
+ const badge=(txt,x,yy,r,fill,col)=>{cx.fillStyle=fill;cx.beginPath();cx.arc(x,yy,r,0,7);cx.fill();cx.fillStyle=col;cx.font=fnt("700",r>20?24:22);cx.textAlign="center";cx.fillText(txt,x,yy-r+(r>20?8:7))};
+ np(true);cx.fillStyle="#2f4bd8";cx.fillRect(0,0,W,14);y=M+10;
+ put([S],fnt("800",44),"#2f4bd8",R,70);put(wrap(d.title,fnt("700",34),CW),fnt("700",34),"#16213a",R,56);
+ put([d.total+" سؤال • "+(ans?"نسخة بالإجابات والشرح":"نسخة بدون إجابات")+" • "+new Date().toLocaleDateString("ar-EG")],fnt("400",22),"#6a7590",R,40);
+ cx.fillStyle="#e3e8f3";cx.fillRect(M,y+8,CW,3);y+=34;
+ for(const g of d.groups){
+  if(d.groups.length>1){const f=fnt("700",28),L=wrap(g.title,f,CW-40),h=L.length*46+22;if(y+h+160>LIM)np();cx.fillStyle="#2f4bd8";rr(M,y,CW,h,16);cx.fillStyle="#fff";cx.font=f;cx.textAlign="right";L.forEach((l,i)=>cx.fillText(l,R-20,y+14+i*46));y+=h+22}
+  g.qs.forEach((q,k)=>{const fq=fnt("700",26),fo=fnt("400",24),fe=fnt("400",22),qL=wrap(q.text,fq,TW),oL=q.opts.map(o=>wrap(o,fo,TW-8)),eL=ans&&q.expl?wrap("الشرح: "+q.expl,fe,CW-40):[];
+   const h=Math.max(1,qL.length)*44+10+oL.reduce((s,l)=>s+l.length*40+10,0)+(eL.length?eL.length*36+24:0);
+   if(y+h>LIM&&y>M+60&&h<LIM-M)np();
+   if(y+44>LIM)np();badge(String(k+1),R-22,y+22,22,"#2f4bd8","#fff");put(qL,fq,"#16213a",TX,44);y+=10;
+   q.opts.forEach((o,i)=>{const ok=ans&&q.correct===i,L=oL[i],hh=L.length*40;if(y+hh>LIM)np();
+    if(ok){cx.fillStyle="#dcfce7";rr(M,y-4,CW,hh+8,12)}
+    badge(LT[i]||String(i+1),R-22,y+18,18,ok?"#16a34a":"#e8edff",ok?"#fff":"#2f4bd8");
+    cx.font=fnt(ok?"700":"400",24);cx.fillStyle=ok?"#166534":"#16213a";cx.textAlign="right";L.forEach((l,j)=>cx.fillText(l,TX,y+4+j*40));
+    if(ok){cx.textAlign="left";cx.font=fnt("700",26);cx.fillText("✓",M+16,y+2)}y+=hh+10});
+   if(eL.length){const hh=eL.length*36+16;if(y+hh>LIM)np();cx.fillStyle="#f1f5f9";rr(M,y,CW,hh,12);cx.font=fe;cx.fillStyle="#475569";cx.textAlign="right";eL.forEach((l,j)=>cx.fillText(l,R-20,y+10+j*36));y+=hh+8}
+   y+=24})}
+ jpg();return pdfFromJpegs(jp,W,H)}
+async function qbPdf(id,ans,btn){const bt=[...document.querySelectorAll("#pqdl .btn")],old=btn.textContent;bt.forEach(x=>x.disabled=true);btn.textContent="جاري تجهيز الملف…";
+ try{const d=await api("/api/qb/"+id+"/export?ans="+(ans?1:0));if(!d.total){alert("مفيش أسئلة في القسم ده");return}
+  await new Promise(r=>setTimeout(r,40));const blob=await buildQbPdf(d,ans),u=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=u;a.download=((d.title||"بنك الأسئلة").replace(/[\\\/:*?"<>|]+/g," ").trim().slice(0,60)||"بنك الأسئلة")+(ans?" - بالإجابات":"")+".pdf";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)}
+ catch(e){alert((e&&e.message)||"حصلت مشكلة في تجهيز الملف")}finally{bt.forEach(x=>x.disabled=false);btn.textContent=old}}
+/* سحب وترتيب الملفات بالإصبع أو الماوس من مقبض "اسحب" (للمدير) */
+let DR=null;
+function drPlace(){const el=DR.el,y=DR.y,sibs=[...el.parentElement.children].filter(x=>x!==el&&x.dataset.t===DR.t&&x.offsetParent);
+ const ref=sibs.find(s=>{const r=s.getBoundingClientRect();return y<r.top+r.height/2});
+ if(ref){if(el.nextElementSibling!==ref)ref.before(el)}else{const last=sibs[sibs.length-1];if(last&&last.nextElementSibling!==el)last.after(el)}}
+function drScroll(){if(!DR)return;const y=DR.y,top=64+90,bot=innerHeight-90-(innerWidth<=860?64:0);let d=0;if(y<top)d=-Math.ceil((top-y)/6);else if(y>bot)d=Math.ceil((y-bot)/6);
+ if(d){scrollBy(0,Math.max(-22,Math.min(22,d)));drPlace()}DR.raf=requestAnimationFrame(drScroll)}
+document.addEventListener("pointerdown",e=>{const h=e.target.closest(".grip");if(!h||DR||(e.pointerType==="mouse"&&e.button!==0))return;const el=h.closest(".fr");if(!el||!el.dataset.id)return;e.preventDefault();
+ DR={el,t:el.dataset.t,pid:e.pointerId,y:e.clientY,start:[...el.parentElement.children].indexOf(el)};try{h.setPointerCapture(e.pointerId)}catch(x){}
+ el.classList.add("drag");document.body.classList.add("dragging");if(navigator.vibrate)try{navigator.vibrate(15)}catch(x){}DR.raf=requestAnimationFrame(drScroll)});
+document.addEventListener("pointermove",e=>{if(!DR||e.pointerId!==DR.pid)return;e.preventDefault();DR.y=e.clientY;drPlace()},{passive:false});
+async function drEnd(e,cancel){if(!DR||e.pointerId!==DR.pid)return;const d=DR;DR=null;cancelAnimationFrame(d.raf);d.el.classList.remove("drag");document.body.classList.remove("dragging");
+ const kids=[...d.el.parentElement.children];if(cancel){route();return}if(kids.indexOf(d.el)===d.start)return;
+ const ids=kids.filter(x=>x.dataset.t===d.t&&x.dataset.id).map(x=>+x.dataset.id);
+ try{await send("POST","/api/admin/items/order",{ids});toast("تم حفظ الترتيب ✔")}catch(err){alert((err&&err.message)||"حصلت مشكلة في حفظ الترتيب");route()}}
+document.addEventListener("pointerup",e=>drEnd(e,false));document.addEventListener("pointercancel",e=>drEnd(e,true));
+document.addEventListener("contextmenu",e=>{if(e.target.closest(".grip"))e.preventDefault()});
 /* اختصارات الكيبورد أثناء الامتحان: ← التالي، → السابق (الواجهة RTL)، 1-9 لاختيار إجابة */
 document.addEventListener("keydown",e=>{if(!TK||e.ctrlKey||e.metaKey||e.altKey||document.querySelector("dialog[open]"))return;const q=TK.qs[TK.i];
  if(e.key==="ArrowLeft"){e.preventDefault();if(TK.i<TK.qs.length-1){TK.i++;drawQ()}}

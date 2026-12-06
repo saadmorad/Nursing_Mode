@@ -255,6 +255,19 @@ const ytId=u=>{u=String(u||'').trim();let m=/^https?:\/\/(?:www\.|m\.)?youtube\.
 app.post('/api/admin/folders/:id/link',auth,admin,wrap((q,r)=>{const id=ytId(q.body.url);if(!id)return r.status(400).json({error:'الرابط لازم يكون رابط فيديو يوتيوب صحيح'});
  if(!db.prepare('SELECT 1 FROM folders WHERE id=?').get(q.params.id))return r.status(404).json({error:'القسم مش موجود'});
  db.prepare('INSERT INTO items(folder,type,title,url,pos) VALUES(?,?,?,?,?)').run(q.params.id,'video',str(q.body.title,150)||'فيديو','yt:'+id,Date.now());r.json({ok:1})}));
+/* حفظ ترتيب جديد لعناصر من نفس النوع في قسم واحد (بيتحطوا في نفس الأماكن اللي كانوا واخدينها) */
+app.post('/api/admin/items/order',auth,admin,wrap((q,r)=>{const ids=(Array.isArray(q.body.ids)?q.body.ids:[]).map(Number).filter(Number.isInteger);
+ if(ids.length<2||ids.length>500||new Set(ids).size!==ids.length)return r.status(400).json({error:'ترتيب غير صحيح'});
+ const get=db.prepare('SELECT id,folder FROM items WHERE id=?'),rows=ids.map(i=>get.get(i));
+ if(rows.some(x=>!x)||new Set(rows.map(x=>x.folder)).size!==1)return r.status(400).json({error:'العناصر لازم تكون في نفس القسم'});
+ const all=db.prepare('SELECT id FROM items WHERE folder=? ORDER BY pos,id').all(rows[0].folder).map(x=>x.id),set=new Set(ids),out=all.slice();let n=0;
+ all.forEach((x,k)=>{if(set.has(x))out[k]=ids[n++]});
+ const up=db.prepare('UPDATE items SET pos=? WHERE id=?');db.transaction(()=>out.forEach((x,k)=>up.run(k+1,x)))();r.json({ok:1})}));
+/* ترتيب الملفات: نقل عنصر لفوق/تحت وسط العناصر من نفس النوع في نفس القسم */
+app.post('/api/admin/items/:id/move',auth,admin,wrap((q,r)=>{const it=db.prepare('SELECT id,folder,type FROM items WHERE id=?').get(q.params.id);if(!it)return r.status(404).json({error:'العنصر مش موجود'});
+ const d=+q.body.dir<0?-1:1,all=db.prepare('SELECT id,type FROM items WHERE folder=? ORDER BY pos,id').all(it.folder),i=all.findIndex(x=>x.id===it.id);let j=i+d;while(j>=0&&j<all.length&&all[j].type!==it.type)j+=d;
+ if(j>=0&&j<all.length){[all[i],all[j]]=[all[j],all[i]];const up=db.prepare('UPDATE items SET pos=? WHERE id=?');db.transaction(()=>all.forEach((x,k)=>up.run(k+1,x.id)))()}
+ r.json({ok:1})}));
 app.put('/api/admin/items/:id/dl',auth,admin,wrap((q,r)=>{db.prepare('UPDATE items SET allow_dl=? WHERE id=?').run(q.body.on?1:0,q.params.id);r.json({ok:1})}));
 app.delete('/api/admin/items/:id',auth,admin,wrap((q,r)=>{const i=db.prepare('SELECT * FROM items WHERE id=?').get(q.params.id);if(i&&i.file)fs.unlink(path.join(PDFS,i.file),()=>{});db.prepare('DELETE FROM items WHERE id=?').run(q.params.id);r.json({ok:1})}));
 
@@ -335,6 +348,13 @@ app.get('/api/qb',wrap((q,r)=>{const p=num(q.query.parent,0,0,1e9),u=who(q),adm=
   db.prepare('SELECT q,choice FROM pq_votes WHERE user_id=? AND q IN (SELECT id FROM pq WHERE folder=?)').all(u.id,p).forEach(v=>{mine[v.q]=v.choice});
   questions=db.prepare('SELECT * FROM pq WHERE folder=? ORDER BY pos,id').all(p).map(x=>pqShape(x,mine[x.id],vs[x.id],adm))}
  r.json({path:trail,folders,questions,total,login:!!u})}));
+/* تصدير بنك الأسئلة (قسم كامل بكل أقسامه الفرعية) لتحميله PDF. الإجابات والشرح بتتبعت بس لو الطالب طلب النسخة اللي فيها إجابات */
+app.get('/api/qb/:id/export',auth,wrap((q,r)=>{const id=num(q.params.id,0,0,1e9),ans=q.query.ans==='1',root=id?db.prepare('SELECT id,title FROM qfolders WHERE id=?').get(id):{id:0,title:'بنك الأسئلة'};
+ if(!root)return r.status(404).json({error:'القسم مش موجود'});const groups=[];let total=0;
+ (function walk(f,trail,d){if(d>20||total>3000)return;const qs=db.prepare('SELECT text,opts,correct,expl FROM pq WHERE folder=? ORDER BY pos,id').all(f.id);
+  if(qs.length){total+=qs.length;groups.push({title:trail.join(' › '),qs:qs.map(x=>({text:x.text,opts:JSON.parse(x.opts),...(ans?{correct:x.correct,expl:x.expl||''}:{})}))})}
+  db.prepare('SELECT id,title FROM qfolders WHERE parent=? ORDER BY pos,id').all(f.id).forEach(c=>walk(c,[...trail,c.title],d+1))})(root,id?[root.title]:[],0);
+ r.json({title:root.title,total,ans,groups})}));
 app.post('/api/pq/:id/answer',auth,wrap((q,r)=>{const x=db.prepare('SELECT * FROM pq WHERE id=?').get(q.params.id);if(!x)return r.status(404).json({error:'السؤال مش موجود'});
  const c=num(q.body.choice,-1,-1,99);if(c<0||c>=JSON.parse(x.opts).length)return r.status(400).json({error:'اختار إجابة'});
  const adm=q.u.role==='admin';if(!adm)db.prepare('INSERT OR IGNORE INTO pq_votes(q,user_id,choice,ts) VALUES(?,?,?,?)').run(x.id,q.u.id,c,Date.now());
