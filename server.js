@@ -9,7 +9,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,email
 CREATE TABLE IF NOT EXISTS exams(id INTEGER PRIMARY KEY,title TEXT,descr TEXT,minutes INTEGER,pass_pct INTEGER DEFAULT 50,tries INTEGER DEFAULT 1,show_ans INTEGER DEFAULT 1,published INTEGER DEFAULT 0,created INTEGER);
 CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY,exam_id INTEGER,text TEXT,opts TEXT,correct INTEGER,points INTEGER DEFAULT 1,pos INTEGER);
 CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY,exam_id INTEGER,user_id INTEGER,started INTEGER,deadline INTEGER,finished INTEGER,score REAL,total REAL,ord TEXT,answers TEXT DEFAULT '{}',switches INTEGER DEFAULT 0);`);
-['created INTEGER','last_seen INTEGER','banned INTEGER DEFAULT 0','avatar TEXT','hide_honor INTEGER DEFAULT 0'].forEach(c=>{try{db.exec('ALTER TABLE users ADD COLUMN '+c)}catch{}});
+['created INTEGER','last_seen INTEGER','banned INTEGER DEFAULT 0','avatar TEXT','hide_honor INTEGER DEFAULT 0','tg_chat TEXT'].forEach(c=>{try{db.exec('ALTER TABLE users ADD COLUMN '+c)}catch{}});
 try{db.exec('ALTER TABLE questions ADD COLUMN expl TEXT')}catch{}
 db.exec('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)');
 const S={name:'Nursing Mode',announce:'',reg:1,maint:0};
@@ -72,7 +72,7 @@ app.get('/api/settings',(q,r)=>r.json({name:S.name,announce:S.announce,reg:!!S.r
 function finalize(a,when){
  const qs=db.prepare('SELECT id,correct,points FROM questions WHERE exam_id=?').all(a.exam_id),ans=JSON.parse(a.answers||'{}');
  let sc=0,tot=0;qs.forEach(x=>{tot+=x.points;if(ans[x.id]===x.correct)sc+=x.points});
- db.prepare('UPDATE attempts SET finished=?,score=?,total=? WHERE id=? AND finished IS NULL').run(when,sc,tot,a.id)}
+ const rr=db.prepare('UPDATE attempts SET finished=?,score=?,total=? WHERE id=? AND finished IS NULL').run(when,sc,tot,a.id);if(rr.changes)tgResult(a.id)}
 const getAtt=(id,uid)=>{let a=db.prepare('SELECT * FROM attempts WHERE id=? AND user_id=?').get(id,uid);
  if(a&&!a.finished&&Date.now()>a.deadline){finalize(a,a.deadline);a=db.prepare('SELECT * FROM attempts WHERE id=?').get(a.id)}return a};
 /* مراقب الوقت: كل 15 ثانية بيقفل أي محاولة وقتها خلص (حتى لو الطالب قفل الصفحة) وبيطبّق وقت قفل الامتحان على المحاولات الشغّالة */
@@ -81,6 +81,55 @@ setInterval(()=>{try{db.prepare('UPDATE attempts SET deadline=(SELECT e.closes F
 /* الامتحان ظاهر للطلاب لو منشور يدويًا أو لو ميعاد النشر المجدول جه */
 const certMin=e=>e.cert_pct>0?e.cert_pct:e.pass_pct;
 const PUB=a=>'(CASE WHEN '+a+'.publish_at>0 THEN '+a+'.publish_at<='+Date.now()+' ELSE '+a+'.published=1 END)';
+/* ===== بوت تليجرام: إشعارات الامتحانات الجديدة ونتايج الطلاب =====
+   بيشتغل لو متغير البيئة TELEGRAM_BOT_TOKEN متحط. SITE_URL (اختياري) علشان الروابط جوه الرسايل.
+   الطالب بيربط حسابه من "حسابي" برابط مؤقت، والبوت بيستقبل الرسايل بـ long polling (من غير ما تضبط webhook). */
+const TG_TOKEN=process.env.TELEGRAM_BOT_TOKEN||'',TG_BASE=(process.env.TELEGRAM_API||'https://api.telegram.org')+'/bot'+TG_TOKEN+'/',SITE=(process.env.SITE_URL||'').replace(/\/+$/,'');
+let TG_USER=(process.env.TELEGRAM_BOT_USERNAME||'').replace(/^@/,'');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),hx=s=>String(s==null?'':s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const cairo=t=>new Date(t).toLocaleString('ar-EG',{timeZone:'Africa/Cairo',dateStyle:'medium',timeStyle:'short'});
+const tgCall=async(m,b)=>{const r=await fetch(TG_BASE+m,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{}),signal:AbortSignal.timeout(45000)});return r.json()};
+const tgSend=async(chat,text)=>{if(!TG_TOKEN||!chat)return false;
+ try{const j=await tgCall('sendMessage',{chat_id:chat,text,parse_mode:'HTML',disable_web_page_preview:true});
+  if(!j.ok){if(j.error_code===403||/chat not found|deactivated/i.test(j.description||''))db.prepare('UPDATE users SET tg_chat=NULL WHERE tg_chat=?').run(String(chat));else if(j.error_code===429)await sleep(((j.parameters&&j.parameters.retry_after)||2)*1000);return false}return true}
+ catch(e){console.log('[tg] send failed:',e.message);return false}};
+const tgAll=async text=>{for(const x of db.prepare("SELECT DISTINCT tg_chat FROM users WHERE tg_chat IS NOT NULL AND IFNULL(banned,0)=0").all()){await tgSend(x.tg_chat,text);await sleep(60)}};
+const examLink=id=>SITE?'\n🔗 '+SITE+'/#/exam/'+id:'';
+function tgResult(aid){if(!TG_TOKEN)return;
+ try{const a=db.prepare('SELECT a.*,u.tg_chat,e.title,e.pass_pct,e.cert_pct FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.id=?').get(aid);
+  if(!a||!a.tg_chat||!a.finished||!a.total)return;const pct=Math.round(a.score/a.total*100),ok=pct>=a.pass_pct,secs=Math.round((a.finished-a.started)/1000);
+  tgSend(a.tg_chat,'🎓 <b>نتيجتك في «'+hx(a.title)+'»</b>\nالدرجة: '+a.score+' من '+a.total+' ('+pct+'%)\n'+(ok?'✅ ناجح':'❌ لم تجتز الامتحان')+' — درجة النجاح '+a.pass_pct+'%\n⏱ الوقت: '+Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0')+(pct>=certMin(a)?'\n🏅 تقدر تطلّع شهادتك من الموقع':'')+(SITE?'\n🔗 '+SITE+'/#/result/'+aid:'')).catch(()=>{})}
+ catch(e){console.log('[tg] result failed:',e.message)}}
+/* أول تشغيل للنسخة دي: الامتحانات المنشورة قبل كده تتعلّم إنها اتبلّغت علشان الطلاب ماتجيلهمش رسايل عنها */
+try{const fl=path.join(DATA,'tg_init');if(!fs.existsSync(fl)){db.prepare('UPDATE exams SET tg_notified=1 WHERE tg_notified IS NULL AND '+PUB('exams')).run();
+ db.prepare('UPDATE exams SET tg_open=1 WHERE tg_open IS NULL AND (opens IS NULL OR opens<=?)').run(Date.now());fs.writeFileSync(fl,String(Date.now()))}}catch(e){console.log('[tg] init failed:',e.message)}
+async function tgSweep(){if(!TG_TOKEN)return;const now=Date.now();
+ for(const e of db.prepare('SELECT * FROM exams e WHERE IFNULL(e.tg_notified,0)!=1 AND '+PUB('e')).all()){
+  const n=db.prepare('SELECT COUNT(*) c FROM questions WHERE exam_id=?').get(e.id).c;if(!n)continue;
+  db.prepare('UPDATE exams SET tg_notified=1'+(!e.opens||e.opens<=now?',tg_open=1':'')+' WHERE id=?').run(e.id);if(e.closes&&e.closes<=now)continue;
+  await tgAll('📢 <b>امتحان جديد</b>\n«'+hx(e.title)+'»\n⏱ المدة: '+e.minutes+' دقيقة • ❓ '+n+' سؤال • ✅ النجاح '+e.pass_pct+'%'+(e.opens>now?'\n🕒 يفتح: '+cairo(e.opens):'')+(e.closes?'\n🔚 يقفل: '+cairo(e.closes):'')+examLink(e.id))}
+ for(const e of db.prepare('SELECT * FROM exams e WHERE IFNULL(e.tg_open,0)!=1 AND e.opens>0 AND e.opens<=? AND e.tg_notified=1 AND '+PUB('e')).all(now)){
+  db.prepare('UPDATE exams SET tg_open=1 WHERE id=?').run(e.id);if(e.closes&&e.closes<=now)continue;
+  await tgAll('🟢 <b>الامتحان فتح دلوقتي</b>\n«'+hx(e.title)+'»'+(e.closes?'\n🔚 بيقفل: '+cairo(e.closes):'')+examLink(e.id))}}
+const tgCodes=new Map();
+const tgLink=(code,chat)=>{const c=tgCodes.get(code);if(!c||c.exp<Date.now())return null;tgCodes.delete(code);
+ db.prepare('UPDATE users SET tg_chat=NULL WHERE tg_chat=?').run(String(chat));db.prepare('UPDATE users SET tg_chat=? WHERE id=?').run(String(chat),c.uid);return db.prepare('SELECT name FROM users WHERE id=?').get(c.uid)};
+function tgHandle(up){const m=up.message;if(!m||!m.chat||m.chat.type!=='private'||typeof m.text!=='string')return;const chat=String(m.chat.id),t=m.text.trim(),st=/^\/start(?:@\w+)?(?:\s+(\S+))?$/i.exec(t);
+ if(st){if(st[1]){const u=tgLink(st[1],chat);return void tgSend(chat,u?'✅ تم ربط حسابك <b>'+hx(u.name)+'</b>\nهتوصلك هنا إشعارات الامتحانات الجديدة ونتايجك.\nلو عايز توقف الإشعارات ابعت /stop':'⚠️ الرابط ده انتهى أو اتستخدم قبل كده.\nافتح الموقع ← حسابي ← إشعارات تليجرام، واطلب رابط جديد.')}
+  return void tgSend(chat,'أهلاً بيك في بوت '+hx(S.name)+' 👋\nعلشان تستلم إشعارات الامتحانات ونتايجك: افتح الموقع ← حسابي ← إشعارات تليجرام ← اربط الحساب.')}
+ if(/^\/stop/i.test(t)){db.prepare('UPDATE users SET tg_chat=NULL WHERE tg_chat=?').run(chat);return void tgSend(chat,'تم إيقاف الإشعارات 🔕\nتقدر تربط حسابك تاني من الموقع في أي وقت.')}
+ if(/^\/(status|me)/i.test(t)){const x=db.prepare('SELECT name FROM users WHERE tg_chat=?').get(chat);return void tgSend(chat,x?'✅ مربوط بحساب: <b>'+hx(x.name)+'</b>':'غير مربوط بأي حساب.')}
+ tgSend(chat,'الأوامر المتاحة:\n/status — حالة الربط\n/stop — إيقاف الإشعارات')}
+async function tgPoll(){let off=0;
+ try{const me=await tgCall('getMe');if(me.ok&&!TG_USER)TG_USER=me.result.username;console.log('[tg] bot '+(me.ok?'ready: @'+TG_USER:'error: '+me.description));await tgCall('deleteWebhook',{drop_pending_updates:false})}catch(e){console.log('[tg] startup failed:',e.message)}
+ for(;;){try{const j=await tgCall('getUpdates',{offset:off,timeout:25,allowed_updates:['message']});
+   if(j.ok){for(const x of j.result){off=x.update_id+1;try{tgHandle(x)}catch(e){console.log('[tg] handle failed:',e.message)}}}else{console.log('[tg] getUpdates:',j.description);await sleep(8000)}}catch(e){await sleep(5000)}}}
+if(TG_TOKEN){tgPoll();let tgBusy=false;setInterval(async()=>{if(tgBusy)return;tgBusy=true;try{await tgSweep()}catch(e){console.log('[tg] sweep failed:',e.message)}tgBusy=false},15000)}
+const tgLim=rateLimit({windowMs:10*60000,max:20,message:{error:'محاولات كتير، استنى شوية'}});
+app.get('/api/me/telegram',auth,wrap((q,r)=>{const u=db.prepare('SELECT tg_chat FROM users WHERE id=?').get(q.u.id);r.json({enabled:!!TG_TOKEN&&!!TG_USER,bot:TG_USER,linked:!!(u&&u.tg_chat)})}));
+app.post('/api/me/telegram/code',auth,tgLim,wrap((q,r)=>{if(!TG_TOKEN||!TG_USER)return r.status(400).json({error:'إشعارات تليجرام مش مفعّلة لسه'});
+ for(const [k,v] of tgCodes)if(v.uid===q.u.id||v.exp<Date.now())tgCodes.delete(k);const code=crypto.randomBytes(12).toString('base64url');tgCodes.set(code,{uid:q.u.id,exp:Date.now()+15*60000});r.json({url:'https://t.me/'+TG_USER+'?start='+code})}));
+app.delete('/api/me/telegram',auth,wrap((q,r)=>{db.prepare('UPDATE users SET tg_chat=NULL WHERE id=?').run(q.u.id);r.json({ok:1})}));
 const codeTries=new Map();
 app.get('/api/exams',wrap((q,r)=>{let uid=0;try{uid=jwt.verify(q.cookies.t,SECRET).id}catch{}
  r.json(db.prepare("SELECT e.id,e.title,e.descr,e.minutes,e.pass_pct,e.tries,e.opens,e.closes,(CASE WHEN e.code IS NOT NULL AND e.code!='' THEN 1 ELSE 0 END) AS has_code,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id AND user_id=?) AS used FROM exams e WHERE "+PUB('e')+" ORDER BY e.id DESC").all(uid))}));
@@ -175,7 +224,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY,parent INTEGE
 CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY,folder INTEGER,type TEXT,title TEXT,file TEXT,exam_id INTEGER,pos INTEGER);`);
 if(!db.prepare('SELECT 1 FROM folders LIMIT 1').get()){const ins=db.prepare('INSERT INTO folders(parent,title,pos) VALUES(?,?,?)'),n=Date.now(),id=ins.run(0,'تمريض المستوى الأول',n).lastInsertRowid;ins.run(id,'مواد الترم الأول',n+1);ins.run(id,'مواد الترم الثاني',n+2)}
 ['url TEXT','allow_dl INTEGER DEFAULT 1'].forEach(c=>{try{db.exec('ALTER TABLE items ADD COLUMN '+c)}catch{}});
-['opens INTEGER','closes INTEGER','code TEXT','publish_at INTEGER','cert_pct INTEGER'].forEach(c=>{try{db.exec('ALTER TABLE exams ADD COLUMN '+c)}catch{}});
+['opens INTEGER','closes INTEGER','code TEXT','publish_at INTEGER','cert_pct INTEGER','tg_notified INTEGER','tg_open INTEGER'].forEach(c=>{try{db.exec('ALTER TABLE exams ADD COLUMN '+c)}catch{}});
 const PDFS=path.join(DATA,'pdfs');fs.mkdirSync(PDFS,{recursive:true});
 /* أنواع الملفات المسموحة: الامتداد -> النوع / الـ MIME / أقصى حجم بالميجا */
 const FT={pdf:{type:'pdf',mime:'application/pdf',mb:50},
