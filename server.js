@@ -60,6 +60,9 @@ function finalize(a,when){
  db.prepare('UPDATE attempts SET finished=?,score=?,total=? WHERE id=? AND finished IS NULL').run(when,sc,tot,a.id)}
 const getAtt=(id,uid)=>{let a=db.prepare('SELECT * FROM attempts WHERE id=? AND user_id=?').get(id,uid);
  if(a&&!a.finished&&Date.now()>a.deadline){finalize(a,a.deadline);a=db.prepare('SELECT * FROM attempts WHERE id=?').get(a.id)}return a};
+/* مراقب الوقت: كل 15 ثانية بيقفل أي محاولة وقتها خلص (حتى لو الطالب قفل الصفحة) وبيطبّق وقت قفل الامتحان على المحاولات الشغّالة */
+setInterval(()=>{try{db.prepare('UPDATE attempts SET deadline=(SELECT e.closes FROM exams e WHERE e.id=attempts.exam_id) WHERE finished IS NULL AND (SELECT e.closes FROM exams e WHERE e.id=attempts.exam_id)>0 AND (SELECT e.closes FROM exams e WHERE e.id=attempts.exam_id)<deadline').run();
+ db.prepare('SELECT * FROM attempts WHERE finished IS NULL AND deadline<?').all(Date.now()).forEach(a=>finalize(a,a.deadline))}catch(e){}},15000);
 const codeTries=new Map();
 app.get('/api/exams',wrap((q,r)=>{let uid=0;try{uid=jwt.verify(q.cookies.t,SECRET).id}catch{}
  r.json(db.prepare("SELECT e.id,e.title,e.descr,e.minutes,e.pass_pct,e.tries,e.opens,e.closes,(CASE WHEN e.code IS NOT NULL AND e.code!='' THEN 1 ELSE 0 END) AS has_code,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id AND user_id=?) AS used FROM exams e WHERE e.published=1 ORDER BY e.id DESC").all(uid))}));
@@ -79,7 +82,8 @@ app.post('/api/exams/:id/start',auth,wrap((q,r)=>{
  const qs=db.prepare('SELECT id,opts FROM questions WHERE exam_id=? ORDER BY pos,id').all(e.id);
  if(!qs.length)return r.status(400).json({error:'الامتحان لسه مفيهوش أسئلة'});
  const ord=shuffle(qs.slice()).map(x=>({q:x.id,o:shuffle(JSON.parse(x.opts).map((_,i)=>i))})),n=Date.now();
- const id=db.prepare('INSERT INTO attempts(exam_id,user_id,started,deadline,ord) VALUES(?,?,?,?,?)').run(e.id,q.u.id,n,n+e.minutes*60000,JSON.stringify(ord)).lastInsertRowid;
+ const dl=e.closes?Math.min(n+e.minutes*60000,e.closes):n+e.minutes*60000;
+ const id=db.prepare('INSERT INTO attempts(exam_id,user_id,started,deadline,ord) VALUES(?,?,?,?,?)').run(e.id,q.u.id,n,dl,JSON.stringify(ord)).lastInsertRowid;
  r.json({id})}));
 app.get('/api/attempts/:id',auth,wrap((q,r)=>{
  const a=getAtt(q.params.id,q.u.id);if(!a)return r.status(404).json({error:'المحاولة مش موجودة'});
