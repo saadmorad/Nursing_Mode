@@ -63,11 +63,13 @@ const getAtt=(id,uid)=>{let a=db.prepare('SELECT * FROM attempts WHERE id=? AND 
 /* مراقب الوقت: كل 15 ثانية بيقفل أي محاولة وقتها خلص (حتى لو الطالب قفل الصفحة) وبيطبّق وقت قفل الامتحان على المحاولات الشغّالة */
 setInterval(()=>{try{db.prepare('UPDATE attempts SET deadline=(SELECT e.closes FROM exams e WHERE e.id=attempts.exam_id) WHERE finished IS NULL AND (SELECT e.closes FROM exams e WHERE e.id=attempts.exam_id)>0 AND (SELECT e.closes FROM exams e WHERE e.id=attempts.exam_id)<deadline').run();
  db.prepare('SELECT * FROM attempts WHERE finished IS NULL AND deadline<?').all(Date.now()).forEach(a=>finalize(a,a.deadline))}catch(e){}},15000);
+/* الامتحان ظاهر للطلاب لو منشور يدويًا أو لو ميعاد النشر المجدول جه */
+const PUB=a=>'('+a+'.published=1 OR ('+a+'.publish_at>0 AND '+a+'.publish_at<='+Date.now()+'))';
 const codeTries=new Map();
 app.get('/api/exams',wrap((q,r)=>{let uid=0;try{uid=jwt.verify(q.cookies.t,SECRET).id}catch{}
- r.json(db.prepare("SELECT e.id,e.title,e.descr,e.minutes,e.pass_pct,e.tries,e.opens,e.closes,(CASE WHEN e.code IS NOT NULL AND e.code!='' THEN 1 ELSE 0 END) AS has_code,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id AND user_id=?) AS used FROM exams e WHERE e.published=1 ORDER BY e.id DESC").all(uid))}));
+ r.json(db.prepare("SELECT e.id,e.title,e.descr,e.minutes,e.pass_pct,e.tries,e.opens,e.closes,(CASE WHEN e.code IS NOT NULL AND e.code!='' THEN 1 ELSE 0 END) AS has_code,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id AND user_id=?) AS used FROM exams e WHERE "+PUB('e')+" ORDER BY e.id DESC").all(uid))}));
 app.post('/api/exams/:id/start',auth,wrap((q,r)=>{
- const e=db.prepare('SELECT * FROM exams WHERE id=? AND published=1').get(q.params.id);if(!e)return r.status(404).json({error:'الامتحان مش متاح'});
+ const e=db.prepare('SELECT * FROM exams e WHERE e.id=? AND '+PUB('e')).get(q.params.id);if(!e)return r.status(404).json({error:'الامتحان مش متاح'});
  let act=db.prepare('SELECT * FROM attempts WHERE exam_id=? AND user_id=? AND finished IS NULL').get(e.id,q.u.id);
  if(act&&Date.now()>act.deadline){finalize(act,act.deadline);act=null}
  if(act)return r.json({id:act.id});
@@ -119,13 +121,13 @@ app.get('/api/my-attempts',auth,wrap((q,r)=>{
 
 /* ===== المدير ===== */
 const ts=v=>{v=Math.round(+v);return Number.isFinite(v)&&v>0?v:null};
-const ef=b=>[str(b.title,120),str(b.descr,500),num(b.minutes,30,1,600),num(b.pass_pct,50,0,100),num(b.tries,1,1,50),b.show_ans?1:0,ts(b.opens),ts(b.closes),str(b.code,40)||null];
+const ef=b=>[str(b.title,120),str(b.descr,500),num(b.minutes,30,1,600),num(b.pass_pct,50,0,100),num(b.tries,1,1,50),b.show_ans?1:0,ts(b.opens),ts(b.closes),str(b.code,40)||null,ts(b.publish_at)];
 app.get('/api/admin/exams',auth,admin,wrap((q,r)=>r.json(db.prepare('SELECT e.*,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id) AS at FROM exams e ORDER BY e.id DESC').all())));
 app.post('/api/admin/exams',auth,admin,wrap((q,r)=>{const f=ef(q.body);if(!f[0])return r.status(400).json({error:'اكتب عنوان الامتحان'});
- r.json({id:db.prepare('INSERT INTO exams(title,descr,minutes,pass_pct,tries,show_ans,opens,closes,code,created) VALUES(?,?,?,?,?,?,?,?,?,?)').run(...f,Date.now()).lastInsertRowid})}));
+ r.json({id:db.prepare('INSERT INTO exams(title,descr,minutes,pass_pct,tries,show_ans,opens,closes,code,publish_at,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(...f,Date.now()).lastInsertRowid})}));
 app.put('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const f=ef(q.body);if(!f[0])return r.status(400).json({error:'اكتب عنوان الامتحان'});
- db.prepare('UPDATE exams SET title=?,descr=?,minutes=?,pass_pct=?,tries=?,show_ans=?,opens=?,closes=?,code=? WHERE id=?').run(...f,q.params.id);r.json({ok:1})}));
-app.post('/api/admin/exams/:id/publish',auth,admin,wrap((q,r)=>{db.prepare('UPDATE exams SET published=? WHERE id=?').run(q.body.on?1:0,q.params.id);r.json({ok:1})}));
+ db.prepare('UPDATE exams SET title=?,descr=?,minutes=?,pass_pct=?,tries=?,show_ans=?,opens=?,closes=?,code=?,publish_at=? WHERE id=?').run(...f,q.params.id);r.json({ok:1})}));
+app.post('/api/admin/exams/:id/publish',auth,admin,wrap((q,r)=>{db.prepare(q.body.on?'UPDATE exams SET published=1 WHERE id=?':'UPDATE exams SET published=0,publish_at=NULL WHERE id=?').run(q.params.id);r.json({ok:1})}));
 app.delete('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const i=q.params.id;db.prepare('DELETE FROM items WHERE exam_id=?').run(i);db.prepare('DELETE FROM attempts WHERE exam_id=?').run(i);db.prepare('DELETE FROM questions WHERE exam_id=?').run(i);db.prepare('DELETE FROM exams WHERE id=?').run(i);r.json({ok:1})}));
 app.get('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const e=db.prepare('SELECT * FROM exams WHERE id=?').get(q.params.id);if(!e)return r.status(404).json({error:'مش موجود'});
  const qs=db.prepare('SELECT * FROM questions WHERE exam_id=? ORDER BY pos,id').all(e.id).map(x=>({...x,opts:JSON.parse(x.opts),st:{n:0,ok:0,sk:0}}));
@@ -157,7 +159,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY,parent INTEGE
 CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY,folder INTEGER,type TEXT,title TEXT,file TEXT,exam_id INTEGER,pos INTEGER);`);
 if(!db.prepare('SELECT 1 FROM folders LIMIT 1').get()){const ins=db.prepare('INSERT INTO folders(parent,title,pos) VALUES(?,?,?)'),n=Date.now(),id=ins.run(0,'تمريض المستوى الأول',n).lastInsertRowid;ins.run(id,'مواد الترم الأول',n+1);ins.run(id,'مواد الترم الثاني',n+2)}
 ['url TEXT','allow_dl INTEGER DEFAULT 1'].forEach(c=>{try{db.exec('ALTER TABLE items ADD COLUMN '+c)}catch{}});
-['opens INTEGER','closes INTEGER','code TEXT'].forEach(c=>{try{db.exec('ALTER TABLE exams ADD COLUMN '+c)}catch{}});
+['opens INTEGER','closes INTEGER','code TEXT','publish_at INTEGER'].forEach(c=>{try{db.exec('ALTER TABLE exams ADD COLUMN '+c)}catch{}});
 const PDFS=path.join(DATA,'pdfs');fs.mkdirSync(PDFS,{recursive:true});
 /* أنواع الملفات المسموحة: الامتداد -> النوع / الـ MIME / أقصى حجم بالميجا */
 const FT={pdf:{type:'pdf',mime:'application/pdf',mb:50},
@@ -183,7 +185,7 @@ app.get('/api/lib',wrap((q,r)=>{const p=num(q.query.parent,0,0,1e9),u=who(q),adm
  while(c&&g++<20){const f=db.prepare('SELECT id,parent,title FROM folders WHERE id=?').get(c);if(!f)break;trail.unshift({id:f.id,title:f.title});c=f.parent}
  if(p&&!trail.length)return r.status(404).json({error:'القسم مش موجود'});
  const folders=db.prepare('SELECT f.id,f.title,(SELECT COUNT(*) FROM folders WHERE parent=f.id) AS sub,(SELECT COUNT(*) FROM items WHERE folder=f.id) AS files FROM folders f WHERE f.parent=? ORDER BY f.pos,f.id').all(p);
- const items=p?db.prepare('SELECT i.id,i.type,i.title,i.file,i.url,i.allow_dl,i.exam_id,e.published,e.minutes,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn FROM items i LEFT JOIN exams e ON e.id=i.exam_id WHERE i.folder=? ORDER BY i.pos,i.id').all(p).filter(i=>i.type!=='exam'||adm||i.published):[];
+ const items=p?db.prepare('SELECT i.id,i.type,i.title,i.file,i.url,i.allow_dl,i.exam_id,'+PUB('e')+' AS published,e.minutes,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn FROM items i LEFT JOIN exams e ON e.id=i.exam_id WHERE i.folder=? ORDER BY i.pos,i.id').all(p).filter(i=>i.type!=='exam'||adm||i.published):[];
  r.json({path:trail,folders,items})}));
 /* كل الملفات (PDF / صوت / فيديو / صور / عروض) في مكان واحد مع مسار القسم، علشان الطالب يوصل للملف من غير ما يدوّر في الأقسام */
 app.get('/api/files',wrap((q,r)=>{const t=str(q.query.type,10),k=str(q.query.q,60).replace(/[%_]/g,''),lim=num(q.query.limit,40,1,100),off=num(q.query.offset,0,0,1e6);
@@ -285,7 +287,7 @@ app.get('/api/admin/stats',auth,admin,wrap((q,r)=>{
  const rows=db.prepare('SELECT a.score,a.total,a.finished,e.pass_pct FROM attempts a JOIN exams e ON e.id=a.exam_id').all();
  let fin=0,pass=0,sum=0;rows.forEach(x=>{if(x.finished&&x.total){fin++;const p=x.score/x.total*100;sum+=p;if(p>=x.pass_pct)pass++}});
  const attempts={total:rows.length,finished:fin,active:rows.filter(x=>!x.finished).length,passRate:fin?Math.round(pass/fin*100):0,avg:fin?Math.round(sum/fin):0};
- const exams={total:cnt('SELECT COUNT(*) c FROM exams'),published:cnt('SELECT COUNT(*) c FROM exams WHERE published=1'),questions:cnt('SELECT COUNT(*) c FROM questions')};
+ const exams={total:cnt('SELECT COUNT(*) c FROM exams'),published:cnt('SELECT COUNT(*) c FROM exams e WHERE '+PUB('e')),questions:cnt('SELECT COUNT(*) c FROM questions')};
  const files={};db.prepare("SELECT type,COUNT(*) c FROM items WHERE type!='exam' GROUP BY type").all().forEach(x=>files[x.type]=x.c);
  let bytes=0;try{fs.readdirSync(PDFS).forEach(f=>{try{bytes+=fs.statSync(path.join(PDFS,f)).size}catch{}})}catch{}
  const daily=(sql,col)=>{const o=Array(7).fill(0);db.prepare(sql).all(n-7*day).forEach(x=>{const i=6-Math.floor((n-x[col])/day);if(i>=0&&i<7)o[i]++});return o};
@@ -323,8 +325,8 @@ app.post('/api/admin/exams/:id/duplicate',auth,admin,wrap((q,r)=>{const e=db.pre
 app.put('/api/admin/items/:id',auth,admin,wrap((q,r)=>{const t=str(q.body.title,150);if(!t)return r.status(400).json({error:'اكتب الاسم'});db.prepare('UPDATE items SET title=? WHERE id=?').run(t,q.params.id);r.json({ok:1})}));
 app.get('/api/search',wrap((q,r)=>{const t=str(q.query.q,60).replace(/[%_]/g,''),u=who(q),adm=!!u&&u.role==='admin';if(t.length<2)return r.json({folders:[],items:[],exams:[]});const s='%'+t+'%';
  r.json({folders:db.prepare('SELECT id,title FROM folders WHERE title LIKE ? ORDER BY title LIMIT 20').all(s),
-  items:db.prepare('SELECT i.id,i.type,i.title,i.file,i.url,i.allow_dl,i.folder,i.exam_id,e.published,f.title AS ftitle FROM items i LEFT JOIN exams e ON e.id=i.exam_id LEFT JOIN folders f ON f.id=i.folder WHERE i.title LIKE ? ORDER BY i.id DESC LIMIT 40').all(s).filter(i=>i.type!=='exam'||adm||i.published),
-  exams:db.prepare('SELECT id,title,descr FROM exams WHERE published=1 AND title LIKE ? ORDER BY id DESC LIMIT 20').all(s)})}));
+  items:db.prepare('SELECT i.id,i.type,i.title,i.file,i.url,i.allow_dl,i.folder,i.exam_id,'+PUB('e')+' AS published,f.title AS ftitle FROM items i LEFT JOIN exams e ON e.id=i.exam_id LEFT JOIN folders f ON f.id=i.folder WHERE i.title LIKE ? ORDER BY i.id DESC LIMIT 40').all(s).filter(i=>i.type!=='exam'||adm||i.published),
+  exams:db.prepare('SELECT id,title,descr FROM exams e WHERE '+PUB('e')+' AND title LIKE ? ORDER BY id DESC LIMIT 20').all(s)})}));
 /* ===== نسخ احتياطي تلقائي يومي (آخر 7 نسخ) على نفس الـ Volume ===== */
 const BK=path.join(DATA,'backups');try{fs.mkdirSync(BK,{recursive:true})}catch{}
 const bkList=()=>{try{return fs.readdirSync(BK).filter(f=>/^auto-\d{8}-\d{4}\.db$/.test(f)).map(f=>{const st=fs.statSync(path.join(BK,f));return{name:f,size:st.size,time:st.mtimeMs}}).sort((a,b)=>b.time-a.time)}catch{return[]}};
