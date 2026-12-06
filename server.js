@@ -64,7 +64,7 @@ const getAtt=(id,uid)=>{let a=db.prepare('SELECT * FROM attempts WHERE id=? AND 
 setInterval(()=>{try{db.prepare('UPDATE attempts SET deadline=(SELECT e.closes FROM exams e WHERE e.id=attempts.exam_id) WHERE finished IS NULL AND (SELECT e.closes FROM exams e WHERE e.id=attempts.exam_id)>0 AND (SELECT e.closes FROM exams e WHERE e.id=attempts.exam_id)<deadline').run();
  db.prepare('SELECT * FROM attempts WHERE finished IS NULL AND deadline<?').all(Date.now()).forEach(a=>finalize(a,a.deadline))}catch(e){}},15000);
 /* الامتحان ظاهر للطلاب لو منشور يدويًا أو لو ميعاد النشر المجدول جه */
-const PUB=a=>'('+a+'.published=1 OR ('+a+'.publish_at>0 AND '+a+'.publish_at<='+Date.now()+'))';
+const PUB=a=>'(CASE WHEN '+a+'.publish_at>0 THEN '+a+'.publish_at<='+Date.now()+' ELSE '+a+'.published=1 END)';
 const codeTries=new Map();
 app.get('/api/exams',wrap((q,r)=>{let uid=0;try{uid=jwt.verify(q.cookies.t,SECRET).id}catch{}
  r.json(db.prepare("SELECT e.id,e.title,e.descr,e.minutes,e.pass_pct,e.tries,e.opens,e.closes,(CASE WHEN e.code IS NOT NULL AND e.code!='' THEN 1 ELSE 0 END) AS has_code,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id AND user_id=?) AS used FROM exams e WHERE "+PUB('e')+" ORDER BY e.id DESC").all(uid))}));
@@ -127,7 +127,7 @@ app.post('/api/admin/exams',auth,admin,wrap((q,r)=>{const f=ef(q.body);if(!f[0])
  r.json({id:db.prepare('INSERT INTO exams(title,descr,minutes,pass_pct,tries,show_ans,opens,closes,code,publish_at,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(...f,Date.now()).lastInsertRowid})}));
 app.put('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const f=ef(q.body);if(!f[0])return r.status(400).json({error:'اكتب عنوان الامتحان'});
  db.prepare('UPDATE exams SET title=?,descr=?,minutes=?,pass_pct=?,tries=?,show_ans=?,opens=?,closes=?,code=?,publish_at=? WHERE id=?').run(...f,q.params.id);r.json({ok:1})}));
-app.post('/api/admin/exams/:id/publish',auth,admin,wrap((q,r)=>{db.prepare(q.body.on?'UPDATE exams SET published=1 WHERE id=?':'UPDATE exams SET published=0,publish_at=NULL WHERE id=?').run(q.params.id);r.json({ok:1})}));
+app.post('/api/admin/exams/:id/publish',auth,admin,wrap((q,r)=>{db.prepare(q.body.on?'UPDATE exams SET published=1,publish_at=NULL WHERE id=?':'UPDATE exams SET published=0,publish_at=NULL WHERE id=?').run(q.params.id);r.json({ok:1})}));
 app.delete('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const i=q.params.id;db.prepare('DELETE FROM items WHERE exam_id=?').run(i);db.prepare('DELETE FROM attempts WHERE exam_id=?').run(i);db.prepare('DELETE FROM questions WHERE exam_id=?').run(i);db.prepare('DELETE FROM exams WHERE id=?').run(i);r.json({ok:1})}));
 app.get('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const e=db.prepare('SELECT * FROM exams WHERE id=?').get(q.params.id);if(!e)return r.status(404).json({error:'مش موجود'});
  const qs=db.prepare('SELECT * FROM questions WHERE exam_id=? ORDER BY pos,id').all(e.id).map(x=>({...x,opts:JSON.parse(x.opts),st:{n:0,ok:0,sk:0}}));
@@ -185,7 +185,7 @@ app.get('/api/lib',wrap((q,r)=>{const p=num(q.query.parent,0,0,1e9),u=who(q),adm
  while(c&&g++<20){const f=db.prepare('SELECT id,parent,title FROM folders WHERE id=?').get(c);if(!f)break;trail.unshift({id:f.id,title:f.title});c=f.parent}
  if(p&&!trail.length)return r.status(404).json({error:'القسم مش موجود'});
  const folders=db.prepare('SELECT f.id,f.title,(SELECT COUNT(*) FROM folders WHERE parent=f.id) AS sub,(SELECT COUNT(*) FROM items WHERE folder=f.id) AS files FROM folders f WHERE f.parent=? ORDER BY f.pos,f.id').all(p);
- const items=p?db.prepare('SELECT i.id,i.type,i.title,i.file,i.url,i.allow_dl,i.exam_id,'+PUB('e')+' AS published,e.minutes,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn FROM items i LEFT JOIN exams e ON e.id=i.exam_id WHERE i.folder=? ORDER BY i.pos,i.id').all(p).filter(i=>i.type!=='exam'||adm||i.published):[];
+ const items=p?db.prepare('SELECT i.id,i.type,i.title,i.file,i.url,i.allow_dl,i.exam_id,'+PUB('e')+' AS published,e.publish_at,e.minutes,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn FROM items i LEFT JOIN exams e ON e.id=i.exam_id WHERE i.folder=? ORDER BY i.pos,i.id').all(p).filter(i=>i.type!=='exam'||adm||i.published):[];
  r.json({path:trail,folders,items})}));
 /* كل الملفات (PDF / صوت / فيديو / صور / عروض) في مكان واحد مع مسار القسم، علشان الطالب يوصل للملف من غير ما يدوّر في الأقسام */
 app.get('/api/files',wrap((q,r)=>{const t=str(q.query.type,10),k=str(q.query.q,60).replace(/[%_]/g,''),lim=num(q.query.limit,40,1,100),off=num(q.query.offset,0,0,1e6);
