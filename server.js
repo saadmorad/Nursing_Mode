@@ -1,0 +1,369 @@
+const express=require('express'),Database=require('better-sqlite3'),bcrypt=require('bcryptjs'),jwt=require('jsonwebtoken'),cookie=require('cookie-parser'),
+helmet=require('helmet'),rateLimit=require('express-rate-limit'),path=require('path'),fs=require('fs'),multer=require('multer'),crypto=require('crypto');
+const SECRET=process.env.JWT_SECRET;
+if(!SECRET||SECRET.length<16){console.error('اضبط JWT_SECRET (16 حرف على الأقل)');process.exit(1)}
+const ADMIN=(process.env.ADMIN_EMAIL||'').toLowerCase();
+const DATA=process.env.DATA_DIR||path.join(__dirname,'data');fs.mkdirSync(DATA,{recursive:true});
+const db=new Database(path.join(DATA,'exams.db'));
+db.exec(`CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,email TEXT UNIQUE,pass TEXT,role TEXT DEFAULT 'student');
+CREATE TABLE IF NOT EXISTS exams(id INTEGER PRIMARY KEY,title TEXT,descr TEXT,minutes INTEGER,pass_pct INTEGER DEFAULT 50,tries INTEGER DEFAULT 1,show_ans INTEGER DEFAULT 1,published INTEGER DEFAULT 0,created INTEGER);
+CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY,exam_id INTEGER,text TEXT,opts TEXT,correct INTEGER,points INTEGER DEFAULT 1,pos INTEGER);
+CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY,exam_id INTEGER,user_id INTEGER,started INTEGER,deadline INTEGER,finished INTEGER,score REAL,total REAL,ord TEXT,answers TEXT DEFAULT '{}',switches INTEGER DEFAULT 0);`);
+['created INTEGER','last_seen INTEGER','banned INTEGER DEFAULT 0'].forEach(c=>{try{db.exec('ALTER TABLE users ADD COLUMN '+c)}catch{}});
+try{db.exec('ALTER TABLE questions ADD COLUMN expl TEXT')}catch{}
+db.exec('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)');
+const S={name:'منصة الامتحانات',announce:'',reg:1,maint:0};
+db.prepare('SELECT k,v FROM settings').all().forEach(x=>{if(x.k in S)S[x.k]=(x.k==='reg'||x.k==='maint')?+x.v:x.v});
+const saveS=()=>{const st=db.prepare('INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)');for(const k in S)st.run(k,String(S[k]))};
+const touch=u=>{const n=Date.now();if(n-(u.last_seen||0)>60000){db.prepare('UPDATE users SET last_seen=? WHERE id=?').run(n,u.id);u.last_seen=n}};
+const str=(v,n)=>String(v==null?'':v).trim().slice(0,n);
+const num=(v,d,lo,hi)=>{v=Math.round(+v);return Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):d};
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const app=express();app.set('trust proxy',1);
+/* 'wasm-unsafe-eval' مطلوبة عشان قارئ الـ PDF (pdf.js) يشغّل فك ضغط الصور WebAssembly */
+app.use(helmet({contentSecurityPolicy:{useDefaults:true,directives:{'script-src':["'self'","'wasm-unsafe-eval'"],'frame-src':["'self'",'https://www.youtube-nocookie.com']}}}));app.use(express.json({limit:'200kb'}));app.use(cookie());
+app.use(express.static(path.join(__dirname,'public'),{setHeaders:(r,f)=>{if(f.endsWith('.mjs'))r.setHeader('Content-Type','text/javascript; charset=utf-8')}}));
+app.use('/api/',rateLimit({windowMs:60000,max:300,skip:q=>q.originalUrl.startsWith('/api/admin/uploads')}));
+app.use((q,r,n)=>{if(!S.maint||!/^\/(api|files)\//.test(q.path)||/^\/api\/(login|logout|me|settings|register)/.test(q.path))return n();
+ let u=null;try{u=db.prepare('SELECT role FROM users WHERE id=?').get(jwt.verify(q.cookies.t,SECRET).id)}catch{}
+ if(u&&u.role==='admin')return n();r.status(503).json({error:'الموقع تحت الصيانة حاليًا، جرّب بعد شوية'})});
+const strict=rateLimit({windowMs:15*60000,max:30,message:{error:'محاولات كتير، استنى شوية'}});
+const sign=(r,u)=>r.cookie('t',jwt.sign({id:u.id},SECRET,{expiresIn:'30d'}),{httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',maxAge:30*864e5});
+const auth=(q,r,n)=>{try{const t=jwt.verify(q.cookies.t,SECRET),u=db.prepare('SELECT id,name,role,banned,last_seen FROM users WHERE id=?').get(t.id);if(!u||u.banned)throw 0;touch(u);q.u=u;n()}catch{r.status(401).json({error:'سجّل دخول الأول'})}};
+const admin=(q,r,n)=>q.u.role==='admin'?n():r.status(403).json({error:'غير مسموح'});
+const wrap=f=>(q,r,n)=>Promise.resolve().then(()=>f(q,r,n)).catch(e=>{console.error(e);r.status(500).json({error:'خطأ في السيرفر'})});
+
+app.post('/api/register',strict,wrap((q,r)=>{
+ const name=str(q.body.name,60),email=str(q.body.email,100).toLowerCase(),pw=String(q.body.password||'');
+ if(!name||!/^\S+@\S+\.\S+$/.test(email)||pw.length<6)return r.status(400).json({error:'راجع البيانات (كلمة السر 6 أحرف على الأقل)'});
+ if(!S.reg&&email!==ADMIN)return r.status(403).json({error:'التسجيل مقفول حاليًا'});
+ try{const role=email===ADMIN?'admin':'student',id=db.prepare('INSERT INTO users(name,email,pass,role,created) VALUES(?,?,?,?,?)').run(name,email,bcrypt.hashSync(pw,10),role,Date.now()).lastInsertRowid;
+  sign(r,{id});r.json({user:{name,role}})}catch{r.status(400).json({error:'الإيميل ده مسجّل قبل كده'})}}));
+app.post('/api/login',strict,wrap((q,r)=>{
+ const u=db.prepare('SELECT * FROM users WHERE email=?').get(str(q.body.email,100).toLowerCase());
+ if(!u||!bcrypt.compareSync(String(q.body.password||''),u.pass))return r.status(400).json({error:'الإيميل أو كلمة السر غلط'});
+ if(u.banned)return r.status(403).json({error:'الحساب ده موقوف، كلّم الإدارة'});
+ if(u.email===ADMIN&&u.role!=='admin'){db.prepare("UPDATE users SET role='admin' WHERE id=?").run(u.id);u.role='admin'}
+ sign(r,u);r.json({user:{name:u.name,role:u.role}})}));
+app.post('/api/logout',(q,r)=>{r.clearCookie('t');r.json({ok:1})});
+app.get('/api/me',(q,r)=>{try{const t=jwt.verify(q.cookies.t,SECRET),u=db.prepare('SELECT id,name,role,banned,last_seen FROM users WHERE id=?').get(t.id);if(u&&!u.banned){touch(u);r.json({user:{name:u.name,role:u.role}})}else r.json({user:null})}catch{r.json({user:null})}});
+app.post('/api/me/password',auth,strict,wrap((q,r)=>{const u=db.prepare('SELECT pass FROM users WHERE id=?').get(q.u.id),np=String(q.body.new||'');
+ if(!bcrypt.compareSync(String(q.body.old||''),u.pass))return r.status(400).json({error:'كلمة السر الحالية غلط'});
+ if(np.length<6)return r.status(400).json({error:'كلمة السر الجديدة 6 أحرف على الأقل'});
+ db.prepare('UPDATE users SET pass=? WHERE id=?').run(bcrypt.hashSync(np,10),q.u.id);r.json({ok:1})}));
+app.get('/api/settings',(q,r)=>r.json({name:S.name,announce:S.announce,reg:!!S.reg,maint:!!S.maint}));
+
+/* ===== الطالب ===== */
+function finalize(a,when){
+ const qs=db.prepare('SELECT id,correct,points FROM questions WHERE exam_id=?').all(a.exam_id),ans=JSON.parse(a.answers||'{}');
+ let sc=0,tot=0;qs.forEach(x=>{tot+=x.points;if(ans[x.id]===x.correct)sc+=x.points});
+ db.prepare('UPDATE attempts SET finished=?,score=?,total=? WHERE id=? AND finished IS NULL').run(when,sc,tot,a.id)}
+const getAtt=(id,uid)=>{let a=db.prepare('SELECT * FROM attempts WHERE id=? AND user_id=?').get(id,uid);
+ if(a&&!a.finished&&Date.now()>a.deadline){finalize(a,a.deadline);a=db.prepare('SELECT * FROM attempts WHERE id=?').get(a.id)}return a};
+const codeTries=new Map();
+app.get('/api/exams',wrap((q,r)=>{let uid=0;try{uid=jwt.verify(q.cookies.t,SECRET).id}catch{}
+ r.json(db.prepare("SELECT e.id,e.title,e.descr,e.minutes,e.pass_pct,e.tries,e.opens,e.closes,(CASE WHEN e.code IS NOT NULL AND e.code!='' THEN 1 ELSE 0 END) AS has_code,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id AND user_id=?) AS used FROM exams e WHERE e.published=1 ORDER BY e.id DESC").all(uid))}));
+app.post('/api/exams/:id/start',auth,wrap((q,r)=>{
+ const e=db.prepare('SELECT * FROM exams WHERE id=? AND published=1').get(q.params.id);if(!e)return r.status(404).json({error:'الامتحان مش متاح'});
+ let act=db.prepare('SELECT * FROM attempts WHERE exam_id=? AND user_id=? AND finished IS NULL').get(e.id,q.u.id);
+ if(act&&Date.now()>act.deadline){finalize(act,act.deadline);act=null}
+ if(act)return r.json({id:act.id});
+ const now0=Date.now();
+ if(e.opens&&now0<e.opens)return r.status(400).json({error:'الامتحان لسه ما بدأش، بيفتح '+new Date(e.opens).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'})});
+ if(e.closes&&now0>e.closes)return r.status(400).json({error:'انتهى موعد الامتحان'});
+ if(e.code){const g=codeTries.get(q.u.id)||{n:0,t:now0};if(now0-g.t>600000){g.n=0;g.t=now0}
+  if(g.n>=10)return r.status(429).json({error:'محاولات كتير غلط، استنى شوية وجرّب تاني'});
+  if(String(q.body.code||'').trim().toLowerCase()!==String(e.code).toLowerCase()){g.n++;codeTries.set(q.u.id,g);return r.status(400).json({error:'كود الدخول غلط'})}}
+ const used=db.prepare('SELECT COUNT(*) c FROM attempts WHERE exam_id=? AND user_id=?').get(e.id,q.u.id).c;
+ if(used>=e.tries)return r.status(400).json({error:'استنفدت عدد المحاولات المسموحة'});
+ const qs=db.prepare('SELECT id,opts FROM questions WHERE exam_id=? ORDER BY pos,id').all(e.id);
+ if(!qs.length)return r.status(400).json({error:'الامتحان لسه مفيهوش أسئلة'});
+ const ord=shuffle(qs.slice()).map(x=>({q:x.id,o:shuffle(JSON.parse(x.opts).map((_,i)=>i))})),n=Date.now();
+ const id=db.prepare('INSERT INTO attempts(exam_id,user_id,started,deadline,ord) VALUES(?,?,?,?,?)').run(e.id,q.u.id,n,n+e.minutes*60000,JSON.stringify(ord)).lastInsertRowid;
+ r.json({id})}));
+app.get('/api/attempts/:id',auth,wrap((q,r)=>{
+ const a=getAtt(q.params.id,q.u.id);if(!a)return r.status(404).json({error:'المحاولة مش موجودة'});
+ const e=db.prepare('SELECT * FROM exams WHERE id=?').get(a.exam_id),Q={};db.prepare('SELECT * FROM questions WHERE exam_id=?').all(a.exam_id).forEach(x=>Q[x.id]=x);
+ const ord=JSON.parse(a.ord).filter(o=>Q[o.q]),ans=JSON.parse(a.answers);
+ if(!a.finished)return r.json({state:'active',title:e.title,left:a.deadline-Date.now(),answers:ans,
+  qs:ord.map(o=>{const x=Q[o.q],op=JSON.parse(x.opts);return{id:x.id,text:x.text,points:x.points,opts:o.o.map(i=>({i,t:op[i]}))}})});
+ const pct=a.total?Math.round(a.score/a.total*100):0,res={state:'done',title:e.title,pass:e.pass_pct,score:a.score,total:a.total,pct,passed:pct>=e.pass_pct,secs:Math.round((a.finished-a.started)/1000)};
+ if(e.show_ans)res.detail=ord.map(o=>{const x=Q[o.q];return{text:x.text,opts:JSON.parse(x.opts),correct:x.correct,chosen:ans[x.id]==null?-1:ans[x.id],expl:x.expl||''}});
+ r.json(res)}));
+const cleanAns=(b,a)=>{const ids=new Set(JSON.parse(a.ord).map(o=>o.q)),o={};for(const k in(b||{}))if(ids.has(+k)&&Number.isInteger(b[k]))o[k]=b[k];return o};
+app.put('/api/attempts/:id/answers',auth,wrap((q,r)=>{const a=getAtt(q.params.id,q.u.id);if(!a||a.finished)return r.status(400).json({error:'انتهى الوقت'});
+ db.prepare('UPDATE attempts SET answers=? WHERE id=?').run(JSON.stringify(cleanAns(q.body.answers,a)),a.id);r.json({ok:1})}));
+app.post('/api/attempts/:id/submit',auth,wrap((q,r)=>{let a=getAtt(q.params.id,q.u.id);if(!a)return r.status(404).json({error:'المحاولة مش موجودة'});
+ if(!a.finished){db.prepare('UPDATE attempts SET answers=? WHERE id=?').run(JSON.stringify(cleanAns(q.body.answers,a)),a.id);a=db.prepare('SELECT * FROM attempts WHERE id=?').get(a.id);finalize(a,Date.now())}
+ db.prepare('UPDATE attempts SET switches=? WHERE id=?').run(num(q.body.switches,0,0,999),a.id);r.json({ok:1})}));
+/* رقم الشهادة موقّع (HMAC) علشان كود الـ QR ميتخمّنش ولا حد يقدر يألّف شهادة */
+const certSig=id=>crypto.createHmac('sha256',SECRET).update('cert:'+id).digest('hex').slice(0,10).toUpperCase();
+const certNo=id=>'C-'+id+'-'+certSig(id);
+app.get('/api/verify/:no',wrap((q,r)=>{const m=/^C-(\d{1,10})-([0-9A-F]{10})$/.exec(String(q.params.no||''));if(!m)return r.json({valid:false});
+ const a=Buffer.from(certSig(m[1])),b=Buffer.from(m[2]);if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return r.json({valid:false});
+ const t=db.prepare('SELECT a.finished,a.score,a.total,u.name,e.title,e.pass_pct FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.id=?').get(m[1]);
+ if(!t||!t.finished||!t.total)return r.json({valid:false});const pct=Math.round(t.score/t.total*100);if(pct<t.pass_pct)return r.json({valid:false});
+ r.json({valid:true,name:t.name,title:t.title,pct,date:t.finished,site:S.name})}));
+app.get('/api/attempts/:id/cert',auth,wrap((q,r)=>{const a=db.prepare('SELECT * FROM attempts WHERE id=? AND user_id=?').get(q.params.id,q.u.id);
+ if(!a||!a.finished||!a.total)return r.status(400).json({error:'مفيش شهادة لمحاولة غير مكتملة'});
+ const e=db.prepare('SELECT title,pass_pct FROM exams WHERE id=?').get(a.exam_id),pct=Math.round(a.score/a.total*100);
+ if(!e||pct<e.pass_pct)return r.status(400).json({error:'الشهادة متاحة للناجحين فقط'});
+ r.json({name:q.u.name,title:e.title,pct,date:a.finished,site:S.name,no:certNo(a.id)})}));
+app.get('/api/my-attempts',auth,wrap((q,r)=>{
+ db.prepare('SELECT * FROM attempts WHERE user_id=? AND finished IS NULL AND deadline<?').all(q.u.id,Date.now()).forEach(a=>finalize(a,a.deadline));
+ r.json(db.prepare('SELECT a.id,a.started,a.finished,a.score,a.total,e.title,e.pass_pct FROM attempts a JOIN exams e ON e.id=a.exam_id WHERE a.user_id=? ORDER BY a.id DESC').all(q.u.id))}));
+
+/* ===== المدير ===== */
+const ts=v=>{v=Math.round(+v);return Number.isFinite(v)&&v>0?v:null};
+const ef=b=>[str(b.title,120),str(b.descr,500),num(b.minutes,30,1,600),num(b.pass_pct,50,0,100),num(b.tries,1,1,50),b.show_ans?1:0,ts(b.opens),ts(b.closes),str(b.code,40)||null];
+app.get('/api/admin/exams',auth,admin,wrap((q,r)=>r.json(db.prepare('SELECT e.*,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id) AS at FROM exams e ORDER BY e.id DESC').all())));
+app.post('/api/admin/exams',auth,admin,wrap((q,r)=>{const f=ef(q.body);if(!f[0])return r.status(400).json({error:'اكتب عنوان الامتحان'});
+ r.json({id:db.prepare('INSERT INTO exams(title,descr,minutes,pass_pct,tries,show_ans,opens,closes,code,created) VALUES(?,?,?,?,?,?,?,?,?,?)').run(...f,Date.now()).lastInsertRowid})}));
+app.put('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const f=ef(q.body);if(!f[0])return r.status(400).json({error:'اكتب عنوان الامتحان'});
+ db.prepare('UPDATE exams SET title=?,descr=?,minutes=?,pass_pct=?,tries=?,show_ans=?,opens=?,closes=?,code=? WHERE id=?').run(...f,q.params.id);r.json({ok:1})}));
+app.post('/api/admin/exams/:id/publish',auth,admin,wrap((q,r)=>{db.prepare('UPDATE exams SET published=? WHERE id=?').run(q.body.on?1:0,q.params.id);r.json({ok:1})}));
+app.delete('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const i=q.params.id;db.prepare('DELETE FROM items WHERE exam_id=?').run(i);db.prepare('DELETE FROM attempts WHERE exam_id=?').run(i);db.prepare('DELETE FROM questions WHERE exam_id=?').run(i);db.prepare('DELETE FROM exams WHERE id=?').run(i);r.json({ok:1})}));
+app.get('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const e=db.prepare('SELECT * FROM exams WHERE id=?').get(q.params.id);if(!e)return r.status(404).json({error:'مش موجود'});
+ const qs=db.prepare('SELECT * FROM questions WHERE exam_id=? ORDER BY pos,id').all(e.id).map(x=>({...x,opts:JSON.parse(x.opts),st:{n:0,ok:0,sk:0}}));
+ db.prepare('SELECT answers FROM attempts WHERE exam_id=? AND finished IS NOT NULL').all(e.id).forEach(a=>{let an={};try{an=JSON.parse(a.answers||'{}')}catch{}qs.forEach(x=>{x.st.n++;const v=an[x.id];if(v==null)x.st.sk++;else if(v===x.correct)x.st.ok++})});
+ r.json({exam:e,qs,
+ attempts:db.prepare('SELECT a.id,u.name,u.email,a.started,a.finished,a.score,a.total,a.switches FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.exam_id=? ORDER BY a.id DESC').all(e.id)})}));
+app.post('/api/admin/exams/:id/questions',auth,admin,wrap((q,r)=>{
+ const t=str(q.body.text,500),o=(Array.isArray(q.body.opts)?q.body.opts:[]).map(x=>str(x,200)).filter(Boolean),c=num(q.body.correct,-1,-1,9);
+ if(!t||o.length<2||o.length>6||c<0||c>=o.length)return r.status(400).json({error:'اكتب السؤال وخيارين على الأقل وحدد الإجابة الصح'});
+ db.prepare('INSERT INTO questions(exam_id,text,opts,correct,points,pos,expl) VALUES(?,?,?,?,?,?,?)').run(q.params.id,t,JSON.stringify(o),c,num(q.body.points,1,1,100),Date.now(),str(q.body.expl,600)||null);r.json({ok:1})}));
+/* تعديل سؤال موجود (النص / الخيارات / الإجابة / الدرجة / الشرح) */
+app.put('/api/admin/questions/:id',auth,admin,wrap((q,r)=>{const x=db.prepare('SELECT * FROM questions WHERE id=?').get(q.params.id);if(!x)return r.status(404).json({error:'السؤال مش موجود'});
+ const t=str(q.body.text,500),o=(Array.isArray(q.body.opts)?q.body.opts:[]).map(v=>str(v,200)).filter(Boolean),c=num(q.body.correct,-1,-1,9);
+ if(!t||o.length<2||o.length>6||c<0||c>=o.length)return r.status(400).json({error:'اكتب السؤال وخيارين على الأقل وحدد الإجابة الصح'});
+ const changed=JSON.stringify(o)!==x.opts||c!==x.correct;
+ if(changed&&db.prepare('SELECT COUNT(*) c FROM attempts WHERE exam_id=? AND finished IS NULL AND deadline>?').get(x.exam_id,Date.now()).c)return r.status(409).json({error:'فيه طلاب بيمتحنوا الامتحان ده دلوقتي، عدّل الخيارات بعد ما يخلصوا (نص السؤال والشرح تقدر تعدّلهم)'});
+ db.prepare('UPDATE questions SET text=?,opts=?,correct=?,points=?,expl=? WHERE id=?').run(t,JSON.stringify(o),c,num(q.body.points,x.points,1,100),str(q.body.expl,600)||null,x.id);r.json({ok:1})}));
+app.delete('/api/admin/questions/:id',auth,admin,wrap((q,r)=>{db.prepare('DELETE FROM questions WHERE id=?').run(q.params.id);r.json({ok:1})}));
+app.post('/api/admin/exams/:id/import',auth,admin,wrap((q,r)=>{let ok=0,bad=0;const ins=db.prepare('INSERT INTO questions(exam_id,text,opts,correct,points,pos) VALUES(?,?,?,?,?,?)');
+ String(q.body.text||'').split('\n').forEach(l=>{if(!l.trim())return;const p=l.split('|').map(s=>s.trim()),c=parseInt(p[p.length-1],10),o=p.slice(1,-1).filter(Boolean);
+  if(!p[0]||o.length<2||o.length>6||!(c>=1&&c<=o.length)){bad++;return}ins.run(q.params.id,str(p[0],500),JSON.stringify(o.map(x=>str(x,200))),c-1,1,Date.now()+ok);ok++});r.json({ok,bad})}));
+app.get('/api/admin/exams/:id/export.csv',auth,admin,wrap((q,r)=>{
+ const cell=v=>{v=String(v==null?'':v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+ const rows=db.prepare('SELECT u.name,u.email,a.started,a.score,a.total,a.switches,a.finished FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.exam_id=? ORDER BY a.id').all(q.params.id);
+ r.type('text/csv; charset=utf-8').set('Content-Disposition','attachment; filename="results.csv"').send('\ufeff'+['الاسم,الإيميل,التاريخ,الدرجة,من,النسبة,مرات ترك الصفحة'].concat(rows.map(x=>[x.name,x.email,new Date(x.started).toLocaleString('ar-EG'),x.finished?x.score:'لم يسلّم',x.total,x.finished&&x.total?Math.round(x.score/x.total*100)+'%':'',x.switches].map(cell).join(','))).join('\n'))}));
+
+/* ===== المكتبة: أقسام ومواد + ملفات PDF + امتحانات ===== */
+db.exec(`CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY,parent INTEGER DEFAULT 0,title TEXT,pos INTEGER);
+CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY,folder INTEGER,type TEXT,title TEXT,file TEXT,exam_id INTEGER,pos INTEGER);`);
+if(!db.prepare('SELECT 1 FROM folders LIMIT 1').get()){const ins=db.prepare('INSERT INTO folders(parent,title,pos) VALUES(?,?,?)'),n=Date.now(),id=ins.run(0,'تمريض المستوى الأول',n).lastInsertRowid;ins.run(id,'مواد الترم الأول',n+1);ins.run(id,'مواد الترم الثاني',n+2)}
+['url TEXT','allow_dl INTEGER DEFAULT 1'].forEach(c=>{try{db.exec('ALTER TABLE items ADD COLUMN '+c)}catch{}});
+['opens INTEGER','closes INTEGER','code TEXT'].forEach(c=>{try{db.exec('ALTER TABLE exams ADD COLUMN '+c)}catch{}});
+const PDFS=path.join(DATA,'pdfs');fs.mkdirSync(PDFS,{recursive:true});
+/* أنواع الملفات المسموحة: الامتداد -> النوع / الـ MIME / أقصى حجم بالميجا */
+const FT={pdf:{type:'pdf',mime:'application/pdf',mb:50},
+ pptx:{type:'pptx',mime:'application/vnd.openxmlformats-officedocument.presentationml.presentation',mb:50},ppt:{type:'pptx',mime:'application/vnd.ms-powerpoint',mb:50},
+ mp3:{type:'audio',mime:'audio/mpeg',mb:200},m4a:{type:'audio',mime:'audio/mp4',mb:200},aac:{type:'audio',mime:'audio/aac',mb:200},wav:{type:'audio',mime:'audio/wav',mb:200},ogg:{type:'audio',mime:'audio/ogg',mb:200},webm:{type:'audio',mime:'audio/webm',mb:200},
+ opus:{type:'audio',mime:'audio/ogg',mb:200},oga:{type:'audio',mime:'audio/ogg',mb:200},weba:{type:'audio',mime:'audio/webm',mb:200},flac:{type:'audio',mime:'audio/flac',mb:200},m4b:{type:'audio',mime:'audio/mp4',mb:200},mp2:{type:'audio',mime:'audio/mpeg',mb:200},mpga:{type:'audio',mime:'audio/mpeg',mb:200},
+ amr:{type:'audio',mime:'audio/amr',mb:200},'3gp':{type:'audio',mime:'audio/3gpp',mb:200},'3ga':{type:'audio',mime:'audio/3gpp',mb:200},wma:{type:'audio',mime:'audio/x-ms-wma',mb:200},aiff:{type:'audio',mime:'audio/aiff',mb:200},aif:{type:'audio',mime:'audio/aiff',mb:200},mka:{type:'audio',mime:'audio/x-matroska',mb:200},caf:{type:'audio',mime:'audio/x-caf',mb:200},
+ mp4:{type:'video',mime:'video/mp4',mb:300},m4v:{type:'video',mime:'video/mp4',mb:300},
+ jpg:{type:'image',mime:'image/jpeg',mb:15},jpeg:{type:'image',mime:'image/jpeg',mb:15},png:{type:'image',mime:'image/png',mb:15},gif:{type:'image',mime:'image/gif',mb:15},webp:{type:'image',mime:'image/webp',mb:15}};
+const DEF={pdf:'ملف PDF',pptx:'عرض تقديمي',audio:'تسجيل صوتي',image:'صورة',video:'فيديو'};
+/* فحص أول بايتات الملف عشان نتأكد إنه فعلاً من النوع اللي امتداده كده */
+const at=(b,o,a)=>a.every((v,i)=>b[o+i]===v),asc=x=>[...x].map(c=>c.charCodeAt(0));
+const mpeg=b=>at(b,0,asc('ID3'))||(b[0]===0xFF&&(b[1]&0xE0)===0xE0);
+const MAGIC={pdf:b=>at(b,0,asc('%PDF-')),pptx:b=>at(b,0,[0x50,0x4B,3,4]),ppt:b=>at(b,0,[0xD0,0xCF,0x11,0xE0,0xA1,0xB1,0x1A,0xE1]),
+ mp3:mpeg,aac:mpeg,mp2:mpeg,mpga:mpeg,m4a:b=>at(b,4,asc('ftyp')),m4b:b=>at(b,4,asc('ftyp')),'3gp':b=>at(b,4,asc('ftyp')),'3ga':b=>at(b,4,asc('ftyp')),
+ opus:b=>at(b,0,asc('OggS')),oga:b=>at(b,0,asc('OggS')),weba:b=>at(b,0,[0x1A,0x45,0xDF,0xA3]),mka:b=>at(b,0,[0x1A,0x45,0xDF,0xA3]),flac:b=>at(b,0,asc('fLaC'))||mpeg(b),amr:b=>at(b,0,asc('#!AMR')),
+ wma:b=>at(b,0,[0x30,0x26,0xB2,0x75,0x8E,0x66,0xCF,0x11]),aiff:b=>at(b,0,asc('FORM'))&&at(b,8,asc('AIF')),aif:b=>at(b,0,asc('FORM'))&&at(b,8,asc('AIF')),caf:b=>at(b,0,asc('caff')),mp4:b=>at(b,4,asc('ftyp')),m4v:b=>at(b,4,asc('ftyp')),wav:b=>at(b,0,asc('RIFF'))&&at(b,8,asc('WAVE')),ogg:b=>at(b,0,asc('OggS')),webm:b=>at(b,0,[0x1A,0x45,0xDF,0xA3]),
+ jpg:b=>at(b,0,[0xFF,0xD8,0xFF]),jpeg:b=>at(b,0,[0xFF,0xD8,0xFF]),png:b=>at(b,0,[0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A]),gif:b=>at(b,0,asc('GIF8')),webp:b=>at(b,0,asc('RIFF'))&&at(b,8,asc('WEBP'))};
+const extOf=n=>path.extname(String(n||'')).slice(1).toLowerCase();
+const upl=multer({storage:multer.diskStorage({destination:PDFS,filename:(q,f,cb)=>cb(null,crypto.randomBytes(12).toString('hex')+'.'+extOf(f.originalname))}),limits:{fileSize:300*1024*1024},fileFilter:(q,f,cb)=>cb(FT[extOf(f.originalname)]?null:new Error('TYPE'),true)});
+const who=q=>{try{const t=jwt.verify(q.cookies.t,SECRET),u=db.prepare('SELECT id,name,role,banned,last_seen FROM users WHERE id=?').get(t.id);if(!u||u.banned)return null;touch(u);return u}catch{return null}};
+app.get('/api/lib',wrap((q,r)=>{const p=num(q.query.parent,0,0,1e9),u=who(q),adm=!!u&&u.role==='admin',trail=[];let c=p,g=0;
+ while(c&&g++<20){const f=db.prepare('SELECT id,parent,title FROM folders WHERE id=?').get(c);if(!f)break;trail.unshift({id:f.id,title:f.title});c=f.parent}
+ if(p&&!trail.length)return r.status(404).json({error:'القسم مش موجود'});
+ const folders=db.prepare('SELECT f.id,f.title,(SELECT COUNT(*) FROM folders WHERE parent=f.id) AS sub,(SELECT COUNT(*) FROM items WHERE folder=f.id) AS files FROM folders f WHERE f.parent=? ORDER BY f.pos,f.id').all(p);
+ const items=p?db.prepare('SELECT i.id,i.type,i.title,i.file,i.url,i.allow_dl,i.exam_id,e.published,e.minutes,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn FROM items i LEFT JOIN exams e ON e.id=i.exam_id WHERE i.folder=? ORDER BY i.pos,i.id').all(p).filter(i=>i.type!=='exam'||adm||i.published):[];
+ r.json({path:trail,folders,items})}));
+/* كل الملفات (PDF / صوت / فيديو / صور / عروض) في مكان واحد مع مسار القسم، علشان الطالب يوصل للملف من غير ما يدوّر في الأقسام */
+app.get('/api/files',wrap((q,r)=>{const t=str(q.query.type,10),k=str(q.query.q,60).replace(/[%_]/g,''),lim=num(q.query.limit,40,1,100),off=num(q.query.offset,0,0,1e6);
+ const types=['pdf','audio','video','image','pptx'],w=["i.type<>'exam'"],a=[];
+ if(types.includes(t)){w.push('i.type=?');a.push(t)}
+ if(k.length>=2){w.push('(i.title LIKE ? OR f.title LIKE ?)');a.push('%'+k+'%','%'+k+'%')}
+ const from=' FROM items i LEFT JOIN folders f ON f.id=i.folder WHERE '+w.join(' AND '),memo={};
+ const trail=id=>{if(memo[id]!==undefined)return memo[id];const out=[];let c=id,g=0;while(c&&g++<20){const f=db.prepare('SELECT parent,title FROM folders WHERE id=?').get(c);if(!f)break;out.unshift(f.title);c=f.parent}return memo[id]=out.join(' › ')};
+ const total=db.prepare('SELECT COUNT(*) c'+from).get(...a).c,counts={};
+ db.prepare("SELECT type,COUNT(*) c FROM items WHERE type<>'exam' GROUP BY type").all().forEach(x=>{counts[x.type]=x.c});
+ const items=db.prepare('SELECT i.id,i.type,i.title,i.file,i.url,i.allow_dl,i.folder'+from+' ORDER BY i.id DESC LIMIT ? OFFSET ?').all(...a,lim,off).map(x=>({...x,path:trail(x.folder)}));
+ r.json({items,total,counts})}));
+app.get('/files/:name',auth,wrap((q,r)=>{const n=q.params.name,m=/^[a-f0-9]{24}\.([a-z0-9]+)$/.exec(n),ft=m&&FT[m[1]],it=ft&&db.prepare('SELECT title,allow_dl FROM items WHERE file=?').get(n);
+ if(!it)return r.status(404).send('الملف مش موجود');
+ if((q.query.dl||ft.type==='pptx')&&it.allow_dl===0&&q.u.role!=='admin')return r.status(403).send('التحميل غير متاح لهذا الملف');
+ if(ft.type==='pdf')r.removeHeader('Content-Security-Policy');else r.set('Content-Security-Policy',"default-src 'none'; sandbox");
+ const nm=encodeURIComponent((it.title||'file').replace(/[\\/:*?"<>|\r\n]/g,'_')).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16));
+ r.type(ft.mime).set('Content-Disposition',(q.query.dl||ft.type==='pptx')?`attachment; filename*=UTF-8''${nm}.${m[1]}`:'inline').sendFile(path.join(PDFS,n))}));
+app.post('/api/admin/folders',auth,admin,wrap((q,r)=>{const t=str(q.body.title,100),p=num(q.body.parent,0,0,1e9);if(!t)return r.status(400).json({error:'اكتب اسم القسم'});
+ if(p&&!db.prepare('SELECT 1 FROM folders WHERE id=?').get(p))return r.status(404).json({error:'القسم الأب مش موجود'});
+ r.json({id:db.prepare('INSERT INTO folders(parent,title,pos) VALUES(?,?,?)').run(p,t,Date.now()).lastInsertRowid})}));
+app.put('/api/admin/folders/:id',auth,admin,wrap((q,r)=>{const t=str(q.body.title,100);if(!t)return r.status(400).json({error:'اكتب الاسم'});db.prepare('UPDATE folders SET title=? WHERE id=?').run(t,q.params.id);r.json({ok:1})}));
+app.delete('/api/admin/folders/:id',auth,admin,wrap((q,r)=>{const ids=[];(function col(i,d){if(d>20)return;ids.push(i);db.prepare('SELECT id FROM folders WHERE parent=?').all(i).forEach(x=>col(x.id,d+1))})(+q.params.id,0);
+ ids.forEach(i=>{db.prepare('SELECT file FROM items WHERE folder=? AND file IS NOT NULL').all(i).forEach(x=>fs.unlink(path.join(PDFS,x.file),()=>{}));db.prepare('DELETE FROM items WHERE folder=?').run(i);db.prepare('DELETE FROM folders WHERE id=?').run(i)});r.json({ok:1,deleted:ids.length})}));
+const upHandler=(q,r,n)=>upl.single('file')(q,r,e=>e?r.status(400).json({error:e.code==='LIMIT_FILE_SIZE'?'الملف أكبر من 300 ميجا':e.message==='TYPE'?'نوع الملف مش مدعوم (PDF / PPTX / أي صيغة صوت / فيديو MP4 / صور)':'تعذر رفع الملف'}):n());
+const saveFile=wrap((q,r)=>{
+ if(!q.file)return r.status(400).json({error:'اختار ملف'});
+ const bad=m=>{fs.unlink(q.file.path,()=>{});return r.status(400).json({error:m})},ext=extOf(q.file.filename),ft=FT[ext];
+ if(!db.prepare('SELECT 1 FROM folders WHERE id=?').get(q.params.id))return bad('القسم مش موجود');
+ if(q.file.size>ft.mb*1048576)return bad('الملف أكبر من '+ft.mb+' ميجا (الحد الأقصى للنوع ده)');
+ const fd=fs.openSync(q.file.path,'r'),b=Buffer.alloc(16);fs.readSync(fd,b,0,16,0);fs.closeSync(fd);if(!MAGIC[ext](b))return bad('محتوى الملف مش مطابق لنوعه');
+ db.prepare('INSERT INTO items(folder,type,title,file,pos) VALUES(?,?,?,?,?)').run(q.params.id,ft.type,str(q.body.title,150)||DEF[ft.type],q.file.filename,Date.now());r.json({ok:1,type:ft.type})});
+app.post('/api/admin/folders/:id/file',auth,admin,upHandler,saveFile);
+app.post('/api/admin/folders/:id/pdf',auth,admin,upHandler,saveFile); // توافق مع الواجهة القديمة
+/* ===== رفع الملفات الكبيرة على أجزاء (Chunked + Resumable): لو النت قطع بيكمّل من مكان ما وقف بدل ما يفشل ===== */
+const TMP=path.join(DATA,'tmp-uploads');fs.mkdirSync(TMP,{recursive:true});
+const CHUNK=4*1048576,validId=id=>/^[0-9a-f]{24}$/.test(String(id));
+const upMeta=id=>{try{return validId(id)?JSON.parse(fs.readFileSync(path.join(TMP,id+'.json'),'utf8')):null}catch{return null}};
+const upSize=id=>{try{return validId(id)?fs.statSync(path.join(TMP,id+'.part')).size:-1}catch{return -1}};
+const upDrop=id=>{fs.unlink(path.join(TMP,id+'.part'),()=>{});fs.unlink(path.join(TMP,id+'.json'),()=>{})};
+const upSweep=()=>{try{const lim=Date.now()-48*3600e3;fs.readdirSync(TMP).forEach(n=>{const f=path.join(TMP,n);try{if(fs.statSync(f).mtimeMs<lim)fs.unlinkSync(f)}catch{}})}catch{}};
+upSweep();{const t=setInterval(upSweep,6*3600e3);if(t&&t.unref)t.unref()}
+const noUp=r=>r.status(404).json({error:'الرفع ده مش موجود (ممكن يكون انتهى أو اتمسح)، ابدأ الرفع من جديد'});
+app.post('/api/admin/uploads',auth,admin,wrap((q,r)=>{const name=str(q.body.name,200),ext=extOf(name),ft=FT[ext],size=num(q.body.size,0,0,1e12),folder=num(q.body.folder,0,0,1e9);
+ if(!ft)return r.status(400).json({error:'نوع الملف مش مدعوم (PDF / PPTX / أي صيغة صوت / فيديو MP4 / صور)'});
+ if(!size)return r.status(400).json({error:'الملف فاضي'});
+ if(size>ft.mb*1048576)return r.status(400).json({error:'الملف أكبر من '+ft.mb+' ميجا (الحد الأقصى للنوع ده)'});
+ if(!db.prepare('SELECT 1 FROM folders WHERE id=?').get(folder))return r.status(404).json({error:'القسم مش موجود'});
+ try{const st=fs.statfsSync(DATA);if(st.bavail*st.bsize<size+64*1048576)return r.status(507).json({error:'مساحة التخزين على السيرفر مش كفاية للملف ده، زوّد مساحة الـ Volume أو امسح ملفات قديمة'})}catch{}
+ const id=crypto.randomBytes(12).toString('hex');fs.writeFileSync(path.join(TMP,id+'.part'),'');
+ fs.writeFileSync(path.join(TMP,id+'.json'),JSON.stringify({name,ext,size,folder,title:str(q.body.title,150)}));r.json({id,chunk:CHUNK})}));
+app.get('/api/admin/uploads/:id',auth,admin,wrap((q,r)=>{const m=upMeta(q.params.id);if(!m||m.done)return noUp(r);r.json({received:Math.max(0,upSize(q.params.id)),size:m.size,chunk:CHUNK})}));
+app.put('/api/admin/uploads/:id',auth,admin,express.raw({type:()=>true,limit:'8mb'}),wrap((q,r)=>{const id=q.params.id,m=upMeta(id),rec=upSize(id);if(!m||m.done||rec<0)return noUp(r);
+ const b=q.body,off=num(q.query.offset,-1,-1,1e13);if(!Buffer.isBuffer(b)||!b.length)return r.status(400).json({error:'جزء فاضي'});
+ if(off!==rec)return r.status(409).json({error:'الجزء مش في مكانه',received:rec});
+ if(rec+b.length>m.size)return r.status(400).json({error:'حجم الملف أكبر من المتوقع'});
+ try{fs.appendFileSync(path.join(TMP,id+'.part'),b)}catch(e){return r.status(e.code==='ENOSPC'?507:500).json({error:e.code==='ENOSPC'?'مساحة التخزين على السيرفر امتلت':'تعذر حفظ الجزء، حاول تاني'})}
+ r.json({received:rec+b.length})}));
+app.post('/api/admin/uploads/:id/finish',auth,admin,wrap((q,r)=>{const id=q.params.id,m=upMeta(id);if(!m)return noUp(r);if(m.done)return r.json({ok:1,type:m.type});
+ const rec=upSize(id);if(rec!==m.size)return r.status(409).json({error:'الرفع لسه ما اكتملش',received:Math.max(0,rec)});
+ const ft=FT[m.ext],bad=msg=>{upDrop(id);return r.status(400).json({error:msg})};
+ if(!db.prepare('SELECT 1 FROM folders WHERE id=?').get(m.folder))return bad('القسم اتحذف أثناء الرفع');
+ const f=path.join(TMP,id+'.part'),fd=fs.openSync(f,'r'),b=Buffer.alloc(16);fs.readSync(fd,b,0,16,0);fs.closeSync(fd);if(!MAGIC[m.ext](b))return bad('محتوى الملف مش مطابق لنوعه');
+ const fn=crypto.randomBytes(12).toString('hex')+'.'+m.ext;fs.renameSync(f,path.join(PDFS,fn));
+ db.prepare('INSERT INTO items(folder,type,title,file,pos) VALUES(?,?,?,?,?)').run(m.folder,ft.type,m.title||DEF[ft.type],fn,Date.now());
+ fs.writeFileSync(path.join(TMP,id+'.json'),JSON.stringify({...m,done:1,type:ft.type}));r.json({ok:1,type:ft.type})}));
+app.delete('/api/admin/uploads/:id',auth,admin,wrap((q,r)=>{const m=upMeta(q.params.id);if(m&&!m.done)upDrop(q.params.id);r.json({ok:1})}));
+app.post('/api/admin/folders/:id/exam',auth,admin,wrap((q,r)=>{const e=db.prepare('SELECT id,title FROM exams WHERE id=?').get(num(q.body.exam_id,0,0,1e9));
+ if(!e||!db.prepare('SELECT 1 FROM folders WHERE id=?').get(q.params.id))return r.status(404).json({error:'الامتحان أو القسم مش موجود'});
+ if(db.prepare("SELECT 1 FROM items WHERE folder=? AND type='exam' AND exam_id=?").get(q.params.id,e.id))return r.status(400).json({error:'الامتحان ده مضاف في القسم بالفعل'});
+ db.prepare('INSERT INTO items(folder,type,title,exam_id,pos) VALUES(?,?,?,?,?)').run(q.params.id,'exam',e.title,e.id,Date.now());r.json({ok:1})}));
+const ytId=u=>{u=String(u||'').trim();let m=/^https?:\/\/(?:www\.|m\.)?youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{11})/.exec(u)||/^https?:\/\/youtu\.be\/([A-Za-z0-9_-]{11})/.exec(u);return m?m[1]:null};
+app.post('/api/admin/folders/:id/link',auth,admin,wrap((q,r)=>{const id=ytId(q.body.url);if(!id)return r.status(400).json({error:'الرابط لازم يكون رابط فيديو يوتيوب صحيح'});
+ if(!db.prepare('SELECT 1 FROM folders WHERE id=?').get(q.params.id))return r.status(404).json({error:'القسم مش موجود'});
+ db.prepare('INSERT INTO items(folder,type,title,url,pos) VALUES(?,?,?,?,?)').run(q.params.id,'video',str(q.body.title,150)||'فيديو','yt:'+id,Date.now());r.json({ok:1})}));
+app.put('/api/admin/items/:id/dl',auth,admin,wrap((q,r)=>{db.prepare('UPDATE items SET allow_dl=? WHERE id=?').run(q.body.on?1:0,q.params.id);r.json({ok:1})}));
+app.delete('/api/admin/items/:id',auth,admin,wrap((q,r)=>{const i=db.prepare('SELECT * FROM items WHERE id=?').get(q.params.id);if(i&&i.file)fs.unlink(path.join(PDFS,i.file),()=>{});db.prepare('DELETE FROM items WHERE id=?').run(q.params.id);r.json({ok:1})}));
+
+/* ===== لوحة المدير: إحصائيات / مستخدمين / نتائج / إعدادات / نسخ احتياطي ===== */
+const cnt=(sql,...a)=>db.prepare(sql).get(...a).c;
+const csvCell=v=>{v=String(v==null?'':v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+app.get('/api/admin/stats',auth,admin,wrap((q,r)=>{
+ const n=Date.now(),day=864e5;
+ const users={total:cnt('SELECT COUNT(*) c FROM users'),admins:cnt("SELECT COUNT(*) c FROM users WHERE role='admin'"),banned:cnt('SELECT COUNT(*) c FROM users WHERE banned=1'),online:cnt('SELECT COUNT(*) c FROM users WHERE last_seen>?',n-300000),week:cnt('SELECT COUNT(*) c FROM users WHERE created>?',n-7*day)};
+ users.students=users.total-users.admins;
+ const rows=db.prepare('SELECT a.score,a.total,a.finished,e.pass_pct FROM attempts a JOIN exams e ON e.id=a.exam_id').all();
+ let fin=0,pass=0,sum=0;rows.forEach(x=>{if(x.finished&&x.total){fin++;const p=x.score/x.total*100;sum+=p;if(p>=x.pass_pct)pass++}});
+ const attempts={total:rows.length,finished:fin,active:rows.filter(x=>!x.finished).length,passRate:fin?Math.round(pass/fin*100):0,avg:fin?Math.round(sum/fin):0};
+ const exams={total:cnt('SELECT COUNT(*) c FROM exams'),published:cnt('SELECT COUNT(*) c FROM exams WHERE published=1'),questions:cnt('SELECT COUNT(*) c FROM questions')};
+ const files={};db.prepare("SELECT type,COUNT(*) c FROM items WHERE type!='exam' GROUP BY type").all().forEach(x=>files[x.type]=x.c);
+ let bytes=0;try{fs.readdirSync(PDFS).forEach(f=>{try{bytes+=fs.statSync(path.join(PDFS,f)).size}catch{}})}catch{}
+ const daily=(sql,col)=>{const o=Array(7).fill(0);db.prepare(sql).all(n-7*day).forEach(x=>{const i=6-Math.floor((n-x[col])/day);if(i>=0&&i<7)o[i]++});return o};
+ r.json({users,attempts,exams,files,bytes,folders:cnt('SELECT COUNT(*) c FROM folders'),
+  daily:{users:daily('SELECT created FROM users WHERE created>?','created'),attempts:daily('SELECT started FROM attempts WHERE started>?','started')},
+  recentUsers:db.prepare('SELECT id,name,email,created,last_seen FROM users ORDER BY id DESC LIMIT 8').all(),
+  recentAttempts:db.prepare('SELECT u.name,e.title,a.score,a.total,a.finished FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id ORDER BY a.id DESC LIMIT 8').all()})}));
+app.get('/api/admin/users',auth,admin,wrap((q,r)=>{const s='%'+str(q.query.q,60).replace(/[%_]/g,'')+'%';
+ r.json(db.prepare("SELECT u.id,u.name,u.email,u.role,u.created,u.last_seen,u.banned,(SELECT COUNT(*) FROM attempts WHERE user_id=u.id) AS att,(SELECT ROUND(AVG(a.score*100.0/a.total)) FROM attempts a WHERE a.user_id=u.id AND a.finished IS NOT NULL AND a.total>0) AS avg FROM users u WHERE u.name LIKE ? OR u.email LIKE ? ORDER BY u.id DESC LIMIT 3000").all(s,s))}));
+app.get('/api/admin/users.csv',auth,admin,wrap((q,r)=>{const d=t=>t?new Date(t).toLocaleString('ar-EG'):'';
+ const rows=db.prepare('SELECT name,email,role,created,last_seen,banned FROM users ORDER BY id').all();
+ r.type('text/csv; charset=utf-8').set('Content-Disposition','attachment; filename="users.csv"').send('\ufeff'+['الاسم,الإيميل,الصلاحية,تاريخ التسجيل,آخر ظهور,موقوف'].concat(rows.map(x=>[x.name,x.email,x.role==='admin'?'مدير':'طالب',d(x.created),d(x.last_seen),x.banned?'نعم':''].map(csvCell).join(','))).join('\n'))}));
+app.post('/api/admin/users',auth,admin,wrap((q,r)=>{const name=str(q.body.name,60),email=str(q.body.email,100).toLowerCase(),pw=String(q.body.password||''),role=q.body.role==='admin'?'admin':'student';
+ if(!name||!/^\S+@\S+\.\S+$/.test(email)||pw.length<6)return r.status(400).json({error:'راجع البيانات (كلمة السر 6 أحرف على الأقل)'});
+ try{r.json({id:db.prepare('INSERT INTO users(name,email,pass,role,created) VALUES(?,?,?,?,?)').run(name,email,bcrypt.hashSync(pw,10),role,Date.now()).lastInsertRowid})}catch{r.status(400).json({error:'الإيميل ده مسجّل قبل كده'})}}));
+app.put('/api/admin/users/:id',auth,admin,wrap((q,r)=>{const id=+q.params.id,u=db.prepare('SELECT * FROM users WHERE id=?').get(id);if(!u)return r.status(404).json({error:'المستخدم مش موجود'});
+ const name=str(q.body.name,60)||u.name,email=str(q.body.email,100).toLowerCase()||u.email,role=q.body.role==='admin'?'admin':'student',banned=q.body.banned?1:0,pw=String(q.body.password||'');
+ if(!/^\S+@\S+\.\S+$/.test(email))return r.status(400).json({error:'الإيميل غير صحيح'});
+ if(pw&&pw.length<6)return r.status(400).json({error:'كلمة السر 6 أحرف على الأقل'});
+ if(id===q.u.id&&(role!=='admin'||banned))return r.status(400).json({error:'مينفعش تشيل صلاحية المدير من نفسك أو توقف حسابك'});
+ if(u.email===ADMIN&&(role!=='admin'||banned))return r.status(400).json({error:'ده حساب المدير الأساسي ومينفعش يتوقف أو يتحوّل لطالب'});
+ try{db.prepare('UPDATE users SET name=?,email=?,role=?,banned=? WHERE id=?').run(name,email,role,banned,id);if(pw)db.prepare('UPDATE users SET pass=? WHERE id=?').run(bcrypt.hashSync(pw,10),id);r.json({ok:1})}catch{r.status(400).json({error:'الإيميل ده مستخدم عند حد تاني'})}}));
+app.delete('/api/admin/users/:id',auth,admin,wrap((q,r)=>{const id=+q.params.id,u=db.prepare('SELECT * FROM users WHERE id=?').get(id);if(!u)return r.status(404).json({error:'المستخدم مش موجود'});
+ if(id===q.u.id||u.email===ADMIN)return r.status(400).json({error:'مينفعش تحذف الحساب ده'});
+ db.prepare('DELETE FROM attempts WHERE user_id=?').run(id);db.prepare('DELETE FROM users WHERE id=?').run(id);r.json({ok:1})}));
+app.get('/api/admin/attempts',auth,admin,wrap((q,r)=>r.json(db.prepare('SELECT a.id,u.name,u.email,e.title,a.started,a.finished,a.score,a.total,a.switches FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id ORDER BY a.id DESC LIMIT 500').all())));
+app.delete('/api/admin/attempts/:id',auth,admin,wrap((q,r)=>{db.prepare('DELETE FROM attempts WHERE id=?').run(q.params.id);r.json({ok:1})}));
+app.put('/api/admin/settings',auth,admin,wrap((q,r)=>{S.name=str(q.body.name,60)||'منصة الامتحانات';S.announce=str(q.body.announce,300);S.reg=q.body.reg?1:0;S.maint=q.body.maint?1:0;saveS();r.json({ok:1})}));
+app.get('/api/admin/backup',auth,admin,wrap((q,r)=>{const f=path.join(DATA,'backup-'+Date.now()+'.db');db.exec("VACUUM INTO '"+f.replace(/'/g,"''")+"'");
+ r.download(f,'exams-backup-'+new Date().toISOString().slice(0,10)+'.db',()=>fs.unlink(f,()=>{}))}));
+app.post('/api/admin/exams/:id/duplicate',auth,admin,wrap((q,r)=>{const e=db.prepare('SELECT * FROM exams WHERE id=?').get(q.params.id);if(!e)return r.status(404).json({error:'الامتحان مش موجود'});
+ const id=db.prepare('INSERT INTO exams(title,descr,minutes,pass_pct,tries,show_ans,published,opens,closes,code,created) VALUES(?,?,?,?,?,?,0,?,?,?,?)').run(str(e.title+' (نسخة)',120),e.descr,e.minutes,e.pass_pct,e.tries,e.show_ans,e.opens,e.closes,e.code,Date.now()).lastInsertRowid;
+ const ins=db.prepare('INSERT INTO questions(exam_id,text,opts,correct,points,pos,expl) VALUES(?,?,?,?,?,?,?)');
+ db.prepare('SELECT * FROM questions WHERE exam_id=? ORDER BY pos,id').all(e.id).forEach((x,i)=>ins.run(id,x.text,x.opts,x.correct,x.points,Date.now()+i,x.expl||null));r.json({id})}));
+app.put('/api/admin/items/:id',auth,admin,wrap((q,r)=>{const t=str(q.body.title,150);if(!t)return r.status(400).json({error:'اكتب الاسم'});db.prepare('UPDATE items SET title=? WHERE id=?').run(t,q.params.id);r.json({ok:1})}));
+app.get('/api/search',wrap((q,r)=>{const t=str(q.query.q,60).replace(/[%_]/g,''),u=who(q),adm=!!u&&u.role==='admin';if(t.length<2)return r.json({folders:[],items:[],exams:[]});const s='%'+t+'%';
+ r.json({folders:db.prepare('SELECT id,title FROM folders WHERE title LIKE ? ORDER BY title LIMIT 20').all(s),
+  items:db.prepare('SELECT i.id,i.type,i.title,i.file,i.url,i.allow_dl,i.folder,i.exam_id,e.published,f.title AS ftitle FROM items i LEFT JOIN exams e ON e.id=i.exam_id LEFT JOIN folders f ON f.id=i.folder WHERE i.title LIKE ? ORDER BY i.id DESC LIMIT 40').all(s).filter(i=>i.type!=='exam'||adm||i.published),
+  exams:db.prepare('SELECT id,title,descr FROM exams WHERE published=1 AND title LIKE ? ORDER BY id DESC LIMIT 20').all(s)})}));
+/* ===== نسخ احتياطي تلقائي يومي (آخر 7 نسخ) على نفس الـ Volume ===== */
+const BK=path.join(DATA,'backups');try{fs.mkdirSync(BK,{recursive:true})}catch{}
+const bkList=()=>{try{return fs.readdirSync(BK).filter(f=>/^auto-\d{8}-\d{4}\.db$/.test(f)).map(f=>{const st=fs.statSync(path.join(BK,f));return{name:f,size:st.size,time:st.mtimeMs}}).sort((a,b)=>b.time-a.time)}catch{return[]}};
+function autoBackup(){try{const l=bkList();if(l[0]&&Date.now()-l[0].time<22*3600*1000)return;
+ const d=new Date(),p=n=>String(n).padStart(2,'0'),f=path.join(BK,'auto-'+d.getUTCFullYear()+p(d.getUTCMonth()+1)+p(d.getUTCDate())+'-'+p(d.getUTCHours())+p(d.getUTCMinutes())+'.db');
+ db.exec("VACUUM INTO '"+f.replace(/'/g,"''")+"'");bkList().slice(7).forEach(x=>fs.unlink(path.join(BK,x.name),()=>{}));console.log('[backup] saved',path.basename(f))}catch(e){console.log('[backup] failed:',e.message)}}
+setTimeout(autoBackup,60000);setInterval(autoBackup,3*3600*1000);
+app.get('/api/admin/backups',auth,admin,wrap((q,r)=>r.json(bkList())));
+app.get('/api/admin/backups/:name',auth,admin,wrap((q,r)=>{const n=q.params.name;if(!/^auto-\d{8}-\d{4}\.db$/.test(n)||!fs.existsSync(path.join(BK,n)))return r.status(404).json({error:'النسخة مش موجودة'});r.download(path.join(BK,n),n)}));
+/* ===== بنك الأسئلة: أقسام ← محاضرات ← أسئلة تحت بعض + إحصائية الإجابات زي استفتاءات تليجرام ===== */
+db.exec(`CREATE TABLE IF NOT EXISTS qfolders(id INTEGER PRIMARY KEY,parent INTEGER DEFAULT 0,title TEXT,pos INTEGER);
+CREATE TABLE IF NOT EXISTS pq(id INTEGER PRIMARY KEY,folder INTEGER,text TEXT,opts TEXT,correct INTEGER,expl TEXT,pos INTEGER);
+CREATE TABLE IF NOT EXISTS pq_votes(q INTEGER,user_id INTEGER,choice INTEGER,ts INTEGER,PRIMARY KEY(q,user_id));
+CREATE INDEX IF NOT EXISTS pq_folder ON pq(folder);CREATE INDEX IF NOT EXISTS pq_votes_user ON pq_votes(user_id)`);
+/* الإجابة الصح والإحصائية بتتبعت بس بعد ما الطالب يجاوب (أو للمدير) */
+const pqShape=(x,mine,votes,reveal)=>{const o=JSON.parse(x.opts),res={id:x.id,text:x.text,opts:o,my:mine==null?null:mine};
+ if(reveal||mine!=null){const counts=o.map(()=>0);(votes||[]).forEach(v=>{if(v.choice>=0&&v.choice<counts.length)counts[v.choice]=v.c});res.correct=x.correct;res.counts=counts;res.total=counts.reduce((a,b)=>a+b,0);res.expl=x.expl||''}return res};
+const pqParse=b=>{const t=str(b.text,500),o=(Array.isArray(b.opts)?b.opts:[]).map(v=>str(v,200)).filter(Boolean),c=num(b.correct,-1,-1,9);return(!t||o.length<2||o.length>6||c<0||c>=o.length)?null:{t,o,c,e:str(b.expl,600)}};
+app.get('/api/qb',wrap((q,r)=>{const p=num(q.query.parent,0,0,1e9),u=who(q),adm=!!u&&u.role==='admin',trail=[];let c=p,g=0;
+ while(c&&g++<20){const f=db.prepare('SELECT id,parent,title FROM qfolders WHERE id=?').get(c);if(!f)break;trail.unshift({id:f.id,title:f.title});c=f.parent}
+ if(p&&!trail.length)return r.status(404).json({error:'القسم مش موجود'});
+ const folders=db.prepare('SELECT f.id,f.title,(SELECT COUNT(*) FROM qfolders WHERE parent=f.id) AS sub,(SELECT COUNT(*) FROM pq WHERE folder=f.id) AS qn FROM qfolders f WHERE f.parent=? ORDER BY f.pos,f.id').all(p);
+ const total=p?db.prepare('SELECT COUNT(*) c FROM pq WHERE folder=?').get(p).c:0;let questions=[];
+ if(p&&u){const vs={},mine={};db.prepare('SELECT q,choice,COUNT(*) c FROM pq_votes WHERE q IN (SELECT id FROM pq WHERE folder=?) GROUP BY q,choice').all(p).forEach(v=>{(vs[v.q]=vs[v.q]||[]).push(v)});
+  db.prepare('SELECT q,choice FROM pq_votes WHERE user_id=? AND q IN (SELECT id FROM pq WHERE folder=?)').all(u.id,p).forEach(v=>{mine[v.q]=v.choice});
+  questions=db.prepare('SELECT * FROM pq WHERE folder=? ORDER BY pos,id').all(p).map(x=>pqShape(x,mine[x.id],vs[x.id],adm))}
+ r.json({path:trail,folders,questions,total,login:!!u})}));
+app.post('/api/pq/:id/answer',auth,wrap((q,r)=>{const x=db.prepare('SELECT * FROM pq WHERE id=?').get(q.params.id);if(!x)return r.status(404).json({error:'السؤال مش موجود'});
+ const c=num(q.body.choice,-1,-1,99);if(c<0||c>=JSON.parse(x.opts).length)return r.status(400).json({error:'اختار إجابة'});
+ const adm=q.u.role==='admin';if(!adm)db.prepare('INSERT OR IGNORE INTO pq_votes(q,user_id,choice,ts) VALUES(?,?,?,?)').run(x.id,q.u.id,c,Date.now());
+ const mine=adm?c:db.prepare('SELECT choice FROM pq_votes WHERE q=? AND user_id=?').get(x.id,q.u.id).choice;
+ r.json(pqShape(x,mine,db.prepare('SELECT choice,COUNT(*) c FROM pq_votes WHERE q=? GROUP BY choice').all(x.id),true))}));
+app.post('/api/admin/qfolders',auth,admin,wrap((q,r)=>{const t=str(q.body.title,100),p=num(q.body.parent,0,0,1e9);if(!t)return r.status(400).json({error:'اكتب الاسم'});
+ if(p&&!db.prepare('SELECT 1 FROM qfolders WHERE id=?').get(p))return r.status(404).json({error:'القسم الأب مش موجود'});
+ r.json({id:db.prepare('INSERT INTO qfolders(parent,title,pos) VALUES(?,?,?)').run(p,t,Date.now()).lastInsertRowid})}));
+app.put('/api/admin/qfolders/:id',auth,admin,wrap((q,r)=>{const t=str(q.body.title,100);if(!t)return r.status(400).json({error:'اكتب الاسم'});db.prepare('UPDATE qfolders SET title=? WHERE id=?').run(t,q.params.id);r.json({ok:1})}));
+app.delete('/api/admin/qfolders/:id',auth,admin,wrap((q,r)=>{const ids=[];(function col(i,d){if(d>20)return;ids.push(i);db.prepare('SELECT id FROM qfolders WHERE parent=?').all(i).forEach(x=>col(x.id,d+1))})(+q.params.id,0);
+ ids.forEach(i=>{db.prepare('DELETE FROM pq_votes WHERE q IN (SELECT id FROM pq WHERE folder=?)').run(i);db.prepare('DELETE FROM pq WHERE folder=?').run(i);db.prepare('DELETE FROM qfolders WHERE id=?').run(i)});r.json({ok:1,deleted:ids.length})}));
+app.post('/api/admin/qfolders/:id/questions',auth,admin,wrap((q,r)=>{if(!db.prepare('SELECT 1 FROM qfolders WHERE id=?').get(q.params.id))return r.status(404).json({error:'القسم مش موجود'});
+ const v=pqParse(q.body);if(!v)return r.status(400).json({error:'اكتب السؤال وخيارين على الأقل وحدد الإجابة الصح'});
+ db.prepare('INSERT INTO pq(folder,text,opts,correct,expl,pos) VALUES(?,?,?,?,?,?)').run(q.params.id,v.t,JSON.stringify(v.o),v.c,v.e||null,Date.now());r.json({ok:1})}));
+/* استيراد أسئلة كتير مرة واحدة — كل سطر: السؤال | خيار 1 | خيار 2 | ... | رقم الإجابة الصح  (اختياري: ## شرح الإجابة في آخر السطر) */
+app.post('/api/admin/qfolders/:id/import',auth,admin,wrap((q,r)=>{if(!db.prepare('SELECT 1 FROM qfolders WHERE id=?').get(q.params.id))return r.status(404).json({error:'القسم مش موجود'});
+ let ok=0,bad=0;const ins=db.prepare('INSERT INTO pq(folder,text,opts,correct,expl,pos) VALUES(?,?,?,?,?,?)');
+ String(q.body.text||'').split('\n').forEach(l=>{if(!l.trim())return;const [main,...ex]=l.split('##'),p=main.split('|').map(x=>x.trim()),c=parseInt(p[p.length-1],10),o=p.slice(1,-1).filter(Boolean);
+  if(!p[0]||o.length<2||o.length>6||!(c>=1&&c<=o.length)){bad++;return}ins.run(q.params.id,str(p[0],500),JSON.stringify(o.map(x=>str(x,200))),c-1,str(ex.join('##'),600)||null,Date.now()+ok);ok++});r.json({ok,bad})}));
+app.put('/api/admin/pq/:id',auth,admin,wrap((q,r)=>{const x=db.prepare('SELECT * FROM pq WHERE id=?').get(q.params.id);if(!x)return r.status(404).json({error:'السؤال مش موجود'});
+ const v=pqParse(q.body);if(!v)return r.status(400).json({error:'اكتب السؤال وخيارين على الأقل وحدد الإجابة الصح'});
+ const n=db.prepare('SELECT COUNT(*) c FROM pq_votes WHERE q=?').get(x.id).c;
+ if(n&&(JSON.stringify(v.o)!==x.opts||v.c!==x.correct))return r.status(409).json({error:'فيه '+n+' طالب جاوبوا السؤال ده. اضغط "🔄 تصفير الإجابات" الأول وبعدها عدّل الخيارات أو الإجابة الصح (نص السؤال والشرح تقدر تعدّلهم في أي وقت).'});
+ db.prepare('UPDATE pq SET text=?,opts=?,correct=?,expl=? WHERE id=?').run(v.t,JSON.stringify(v.o),v.c,v.e||null,x.id);r.json({ok:1})}));
+app.delete('/api/admin/pq/:id',auth,admin,wrap((q,r)=>{db.prepare('DELETE FROM pq_votes WHERE q=?').run(q.params.id);db.prepare('DELETE FROM pq WHERE id=?').run(q.params.id);r.json({ok:1})}));
+app.post('/api/admin/pq/:id/reset',auth,admin,wrap((q,r)=>{r.json({ok:1,cleared:db.prepare('DELETE FROM pq_votes WHERE q=?').run(q.params.id).changes})}));
+
+app.use((e,q,r,n)=>r.status(400).json({error:'خطأ في الطلب'}));
+/* تشخيص التخزين: بيطبع في Railway Logs هل الـ Volume متوصل فعلًا ولا لأ */
+try{const mk=path.join(DATA,'.first-boot'),first=!fs.existsSync(mk);if(first)fs.writeFileSync(mk,String(Date.now()));
+console.log('[storage] DATA='+DATA+' | volume mounted='+(fs.statSync(DATA).dev!==fs.statSync('/').dev)+' | first boot here='+first+' | users='+db.prepare('SELECT COUNT(*) c FROM users').get().c)}catch(e){console.log('[storage] check failed:',e.message)}
+app.listen(process.env.PORT||3000,()=>console.log('المنصة شغالة')).requestTimeout=15*60000;
