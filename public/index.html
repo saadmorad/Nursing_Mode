@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#3347d4"><link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-<title>منصة الامتحانات الإلكترونية</title><meta name="description" content="امتحانات إلكترونية بتصحيح فوري ونتيجة في نفس اللحظة">
+<title>Nursing Mode</title><meta name="description" content="امتحانات إلكترونية بتصحيح فوري ونتيجة في نفس اللحظة">
 <style>
 :root{--bg:#f4f6fb;--card:#fff;--tx:#16213a;--mut:#6a7590;--pri:#2f4bd8;--pri2:#5a73f2;--ok:#16a34a;--no:#dc2626;--bd:#e3e8f3;--sh:0 1px 3px rgba(20,30,70,.06),0 10px 26px rgba(20,30,70,.08)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1322;--card:#161d33;--tx:#eef1fb;--mut:#9aa6c6;--pri:#7c93ff;--pri2:#9fb0ff;--bd:#27304d;color-scheme:dark}}
@@ -194,8 +194,55 @@ nav{backdrop-filter:blur(10px);background:color-mix(in srgb,var(--card) 88%,tran
  .hh{margin-top:12px}}
 .sl .ic{opacity:.9}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* ===== لمسة تصميم عامة ===== */
+body{background:radial-gradient(900px 420px at 50% -160px,color-mix(in srgb,var(--pri) 12%,transparent),transparent),var(--bg)}
+.hh{background:radial-gradient(circle at 10% 125%,rgba(255,255,255,.2) 0 20%,transparent 21%),radial-gradient(circle at 94% -12%,rgba(255,255,255,.17) 0 17%,transparent 18%),linear-gradient(135deg,#1e2f9e,#3b5bff 60%,#7b8dff)}
+.btn{transition:transform .12s,box-shadow .15s,filter .15s}.btn:hover{filter:brightness(1.07);box-shadow:0 6px 16px rgba(47,75,216,.25)}.btn:active{transform:scale(.97)}.btn.o:hover{box-shadow:none;background:color-mix(in srgb,var(--pri) 8%,transparent)}
+.grid .card,.fr,.fc,.qt{transition:transform .15s,box-shadow .15s,border-color .15s}
+@media(hover:hover){.grid .card:hover,.fr:hover,.fc:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--pri) 40%,var(--bd))}}
+:where(a,button,input,select,textarea,summary):focus-visible{outline:3px solid color-mix(in srgb,var(--pri) 45%,transparent);outline-offset:2px}
+body:not(.exam) #app>*{animation:pgIn .3s both}@keyframes pgIn{from{opacity:0;transform:translateY(8px)}}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .warn{background:#3a2f0b;color:#f6dfa0;border-color:#6b5517}}
+:root[data-theme="dark"] .warn{background:#3a2f0b;color:#f6dfa0;border-color:#6b5517}
+
+/* ===== صفحة الامتحان ===== */
+.ex-hero{background:radial-gradient(circle at 8% 130%,rgba(255,255,255,.2) 0 22%,transparent 23%),linear-gradient(135deg,#1e2f9e,#3b5bff 60%,#7b8dff);color:#fff;border-radius:24px;padding:22px 18px;margin:8px 0 16px;box-shadow:0 14px 34px rgba(47,75,216,.28)}
+.ex-hd{display:flex;gap:14px;align-items:center}.ex-hd h2{margin:0;font-size:clamp(20px,4.5vw,28px);line-height:1.4}.ex-hd p{margin:2px 0 0;opacity:.92}
+.ex-hd .tb{background:rgba(255,255,255,.18);color:#fff;width:56px;height:56px;border-radius:18px}
+.ex-ks{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:18px}@media(min-width:640px){.ex-ks{grid-template-columns:repeat(4,1fr)}}
+.ex-k{background:rgba(255,255,255,.14);border-radius:16px;padding:12px 8px;text-align:center;display:flex;flex-direction:column;align-items:center}.ex-k b{font-size:22px;line-height:1.4}.ex-k small{opacity:.9}
+.ex-l{padding-inline-start:20px;margin:8px 0 16px}.ex-l li{margin:5px 0}
+
+/* ===== أثناء الامتحان ===== */
+.ex-bar{position:sticky;top:64px;z-index:5;background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:10px 14px 8px;margin:14px 0;box-shadow:var(--sh)}
+.ex-top{display:flex;justify-content:space-between;align-items:center;gap:10px}.ex-top b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ex-prog{height:8px;border-radius:99px;background:var(--bg);margin:8px 0 4px;overflow:hidden}.ex-prog i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--pri),var(--pri2));transition:width .3s}
+.chip{font-variant-numeric:tabular-nums;flex:none}.chip.mid{background:#d97706}
+.ex-q{padding:20px 18px}.ex-qt{font-size:clamp(18px,3.8vw,22px);line-height:1.8;margin:12px 0 14px;overflow-wrap:anywhere}
+.ex-o{position:relative;display:flex;gap:12px;align-items:center;border:1.5px solid var(--bd);border-radius:16px;padding:13px 14px;margin:10px 0;cursor:pointer;min-height:56px;transition:border-color .15s,background .15s,transform .1s}
+.ex-o:hover{border-color:var(--pri2)}.ex-o:active{transform:scale(.99)}.ex-o input{position:absolute;opacity:0;pointer-events:none}
+.ex-o .lt{flex:none;width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-weight:800;background:var(--bg);color:var(--mut);border:1.5px solid var(--bd)}
+.ex-o span:last-child{overflow-wrap:anywhere}
+.ex-o.on{border-color:var(--pri);background:color-mix(in srgb,var(--pri) 11%,transparent)}.ex-o.on .lt{background:var(--pri);color:#fff;border-color:var(--pri)}
+.ex-o:focus-within{outline:3px solid color-mix(in srgb,var(--pri) 35%,transparent)}
+.ex-fl{margin-top:6px;padding:6px 16px}.ex-fl.on{background:#f59e0b;border-color:#f59e0b;color:#fff}
+.ex-nav{position:sticky;bottom:0;z-index:5;display:flex;gap:8px;padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px));background:linear-gradient(transparent,var(--bg) 35%)}
+.ex-nav .btn{flex:1;min-height:48px}.ex-nav .btn.o{background:var(--card)}
+.dot{position:relative}.dot.fl::after{content:"";position:absolute;top:3px;inset-inline-end:3px;width:9px;height:9px;border-radius:50%;background:#f59e0b;border:1.5px solid var(--card)}
+#toast{position:fixed;top:78px;left:16px;right:16px;margin:0 auto;max-width:340px;text-align:center;background:#16213a;color:#fff;border-radius:14px;padding:10px 16px;font-weight:700;z-index:80;opacity:0;transform:translateY(-10px);pointer-events:none;transition:opacity .25s,transform .25s;box-shadow:var(--sh)}#toast.show{opacity:1;transform:none}
+
+/* ===== صفحة النتيجة ===== */
+.rs{text-align:center;padding:24px 18px}.rs.ok{--c:var(--ok)}.rs.no{--c:var(--no)}
+.rs-ring{position:relative;width:170px;height:170px;margin:6px auto 12px}.rs-ring svg{transform:rotate(-90deg);width:100%;height:100%}
+.rs-ring circle{fill:none;stroke-width:10;stroke-linecap:round}.rs-ring .bg{stroke:var(--bd)}.rs-ring .rg{stroke:var(--c);animation:rgIn 1s ease-out both}
+.rs-ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:40px;font-weight:800;color:var(--c)}@keyframes rgIn{from{stroke-dasharray:0 100}}
+.rs-st{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:16px}@media(min-width:640px){.rs-st{grid-template-columns:repeat(4,1fr)}}
+.rs-st div{background:var(--bg);border-radius:14px;padding:10px 6px}.rs-st b{display:block;font-size:22px;line-height:1.5}.rs-st small{color:var(--mut)}
+.rvc{border-inline-start:5px solid var(--bd)}.rvc[data-s="right"]{border-inline-start-color:var(--ok)}.rvc[data-s="wrong"]{border-inline-start-color:var(--no)}.rvc[data-s="skip"]{border-inline-start-color:#f59e0b}
+#rvl[data-f="wrong"] .rvc:not([data-s="wrong"]),#rvl[data-f="skip"] .rvc:not([data-s="skip"]){display:none}
 </style></head><body>
-<nav><div class="w"><div style="display:flex;align-items:center;gap:10px"><button class="btn o" id="menuB" data-a="menu" aria-label="القائمة">☰</button><a class="logo" href="#/"><span class="lm"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 11l2 2 4-4"/></svg></span><span class="ln">منصة الامتحانات</span></a></div><div id="navR"></div></div></nav>
+<nav><div class="w"><div style="display:flex;align-items:center;gap:10px"><button class="btn o" id="menuB" data-a="menu" aria-label="القائمة">☰</button><a class="logo" href="#/"><span class="lm"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 11l2 2 4-4"/></svg></span><span class="ln">Nursing Mode</span></a></div><div id="navR"></div></div></nav>
 <div class="shell"><aside id="side"></aside><div class="mainw"><div id="ann"></div><main id="app"></main></div></div><div id="ov" data-a="menu"></div><div id="tabs" role="navigation" aria-label="التنقل الرئيسي"></div>
 <dialog id="authD"><form data-f="auth"><h3 id="authT" style="margin-top:0"></h3><div id="regF"><label class="l">الاسم</label><input name="name"></div>
 <label class="l">الإيميل</label><input name="email" type="email" required dir="ltr"><label class="l">كلمة السر</label><input name="password" type="password" required minlength="6">
@@ -209,4 +256,5 @@ nav{backdrop-filter:blur(10px);background:color-mix(in srgb,var(--card) 88%,tran
 <p><button class="btn g" style="width:100%">حفظ</button></p><div id="userM" class="note"></div>
 <button type="button" class="btn r" id="delU" data-a="deluser" style="width:100%;margin-bottom:8px">🗑 حذف المستخدم</button>
 <button type="button" class="btn o" data-a="closeuser" style="width:100%">إغلاق</button></form></dialog>
-<footer>© منصة الامتحانات الإلكترونية • الإصدار 3 (لوحة تحكم)</footer><script src="app.js"></script></body></html>
+<dialog id="finD"><div id="finB"></div></dialog>
+<footer>© Nursing Mode • الإصدار 3 (لوحة تحكم)</footer><script src="app.js"></script></body></html>

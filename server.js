@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY,exam_id INTEGER,user_
 ['created INTEGER','last_seen INTEGER','banned INTEGER DEFAULT 0'].forEach(c=>{try{db.exec('ALTER TABLE users ADD COLUMN '+c)}catch{}});
 try{db.exec('ALTER TABLE questions ADD COLUMN expl TEXT')}catch{}
 db.exec('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)');
-const S={name:'منصة الامتحانات',announce:'',reg:1,maint:0};
+const S={name:'Nursing Mode',announce:'',reg:1,maint:0};
 db.prepare('SELECT k,v FROM settings').all().forEach(x=>{if(x.k in S)S[x.k]=(x.k==='reg'||x.k==='maint')?+x.v:x.v});
 const saveS=()=>{const st=db.prepare('INSERT OR REPLACE INTO settings(k,v) VALUES(?,?)');for(const k in S)st.run(k,String(S[k]))};
 const touch=u=>{const n=Date.now();if(n-(u.last_seen||0)>60000){db.prepare('UPDATE users SET last_seen=? WHERE id=?').run(n,u.id);u.last_seen=n}};

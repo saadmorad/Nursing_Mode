@@ -128,21 +128,45 @@ V.files=async(type,q)=>{type=FKINDS.some(k=>k[0]===type)?type:"all";q=(q||"").tr
  +(d.total>30?`<p class="center"><button class="btn o" data-a="morefiles" data-t="${type}" data-q="${esc(q)}" data-off="30" data-tot="${d.total}">عرض المزيد (${d.total-30})</button></p>`:"")};
 V.exam=async id=>{const e=(await api("/api/exams")).find(x=>x.id==id);if(!e)return '<div class="note">الامتحان مش موجود</div>';
  const n=Date.now(),early=e.opens&&n<e.opens,late=e.closes&&n>e.closes,when=(e.opens?`<li>يفتح: ${fmt(e.opens)}</li>`:"")+(e.closes?`<li>يقفل: ${fmt(e.closes)}</li>`:"");
- const act=early?`<div class="warn">⏳ الامتحان لسه ما بدأش.</div>`:late?`<div class="warn">🔒 انتهى موعد الامتحان.</div>`:(e.has_code?`<label class="l">🔑 كود دخول الامتحان</label><input id="xcode" autocomplete="off" placeholder="اكتب الكود اللي المدرّس إداهولك" style="max-width:320px"><p></p>`:"")+`<button class="btn g" data-a="start" data-id="${e.id}">▶ ابدأ الامتحان</button>`;
- return `<div class="card"><h2 style="margin-top:0">${esc(e.title)}</h2><p>${esc(e.descr)}</p><ul><li>المدة: ${e.minutes} دقيقة</li><li>عدد الأسئلة: ${e.qn}</li><li>درجة النجاح: ${e.pass_pct}%</li><li>المحاولات المستخدمة: ${e.used} من ${e.tries}</li>${when}</ul><div class="warn">⚠️ التوقيت بيبدأ أول ما تدوس "ابدأ"، والامتحان بيتسلّم تلقائيًا لما الوقت يخلص. ماتقفلش الصفحة ولا تبدّل التبويب أثناء الامتحان.</div>${act}</div>`};
+ const act=early?`<div class="warn">⏳ الامتحان لسه ما بدأش.</div>`:late?`<div class="warn">🔒 انتهى موعد الامتحان.</div>`:(e.has_code?`<label class="l">🔑 كود دخول الامتحان</label><input id="xcode" autocomplete="off" placeholder="اكتب الكود اللي المدرّس إداهولك" style="max-width:320px"><p></p>`:"")+`<button class="btn g" data-a="start" data-id="${e.id}" style="min-width:200px">▶ ابدأ الامتحان</button>`;
+ const tile=(i,v,l)=>`<div class="ex-k">${ico(i,22)}<b>${v}</b><small>${l}</small></div>`;
+ return `<div class="ex-hero"><div class="ex-hd"><span class="tb">${ico("exam",28)}</span><div><h2>${esc(e.title)}</h2>${e.descr?`<p>${esc(e.descr)}</p>`:""}</div></div><div class="ex-ks">${tile("clock",e.minutes,"دقيقة")+tile("qa",e.qn,"سؤال")+tile("check",e.pass_pct+"%","درجة النجاح")+tile("trophy",e.used+" / "+e.tries,"المحاولات")}</div></div>`
+ +`<div class="card"><h3 style="margin-top:0">قبل ما تبدأ</h3><ul class="ex-l"><li>التوقيت بيبدأ أول ما تدوس "ابدأ"، والامتحان بيتسلّم تلقائيًا لما الوقت يخلص.</li><li>إجاباتك بتتحفظ تلقائيًا أول بأول.</li><li>ماتقفلش الصفحة ولا تبدّل التبويب أثناء الامتحان، لأن ده بيتسجّل.</li><li>تقدر تعلّم أي سؤال 🚩 وترجعله قبل التسليم.</li>${when}</ul>${act}</div>`};
 
 V.take=async id=>{const d=await api("/api/attempts/"+id);if(d.state==="done"){location.hash="#/result/"+id;return null}
- TK={id,title:d.title,qs:d.qs,ans:d.answers||{},i:0,end:Date.now()+d.left,sw:0};drawQ();timer=setInterval(tick,500);window.onbeforeunload=()=>"الامتحان لسه شغال";return null};
-function drawQ(){const t=TK,q=t.qs[t.i];$("#app").innerHTML=`<div class="bar"><b>${esc(t.title)}</b><span id="tm" class="chip"></span></div><div class="card"><p class="mut">سؤال ${t.i+1} من ${t.qs.length} • ${q.points} درجة</p><h3 style="margin-top:0">${esc(q.text)}</h3>`
- +q.opts.map(o=>`<label class="opt ${t.ans[q.id]===o.i?"on":""}"><input type="radio" name="o" data-a="pick" data-q="${q.id}" data-o="${o.i}" ${t.ans[q.id]===o.i?"checked":""}> ${esc(o.t)}</label>`).join("")
- +`</div><div class="nav2"><button class="btn o" data-a="prev" ${t.i?"":"disabled"}>→ السابق</button><button class="btn o" data-a="next" ${t.i<t.qs.length-1?"":"disabled"}>التالي ←</button><button class="btn g" data-a="finish">تسليم الامتحان</button></div><div class="dots">`
- +t.qs.map((x,k)=>`<button class="dot ${t.ans[x.id]!=null?"ans":""} ${k===t.i?"cur":""}" data-a="go" data-k="${k}">${k+1}</button>`).join("")+"</div>";tick()}
-function tick(){if(!TK)return;const s=Math.max(0,Math.ceil((TK.end-Date.now())/1000)),m=$("#tm");if(m){m.textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");m.classList.toggle("low",s<=60)}if(s<=0)finish(true)}
-async function finish(auto){if(!TK)return;const t=TK;TK=null;clearInterval(timer);window.onbeforeunload=null;
+ TK={id,title:d.title,qs:d.qs,ans:d.answers||{},fl:{},i:0,end:Date.now()+d.left,sw:0,w5:0,w1:0};drawQ();timer=setInterval(tick,500);window.onbeforeunload=()=>"الامتحان لسه شغال";return null};
+const LTR="أبجدهو";
+function toast(m){let el=$("#toast");if(!el){el=document.createElement("div");el.id="toast";el.setAttribute("role","status");document.body.appendChild(el)}el.textContent=m;el.className="show";clearTimeout(toast.t);toast.t=setTimeout(()=>{el.className=""},3500)}
+function pickAns(qid,oi){TK.ans[qid]=oi;send("PUT","/api/attempts/"+TK.id+"/answers",{answers:TK.ans}).catch(()=>{});drawQ()}
+function drawQ(){const t=TK,q=t.qs[t.i],n=t.qs.length,done=t.qs.filter(x=>t.ans[x.id]!=null).length,pc=Math.round(done/n*100),last=t.i===n-1,fl=!!t.fl[q.id];
+ $("#app").innerHTML=`<div class="ex-bar"><div class="ex-top"><b>${esc(t.title)}</b><span id="tm" class="chip"></span></div><div class="ex-prog" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${done}"><i style="width:${pc}%"></i></div><small class="mut">تمت الإجابة على ${done} من ${n}</small></div>`
+ +`<div class="card ex-q"><div class="row"><span class="bd">سؤال ${t.i+1} من ${n}</span><span class="mut">${q.points} درجة</span></div><h3 class="ex-qt">${esc(q.text)}</h3>`
+ +q.opts.map((o,k)=>`<label class="ex-o ${t.ans[q.id]===o.i?"on":""}"><input type="radio" name="o" data-a="pick" data-q="${q.id}" data-o="${o.i}" ${t.ans[q.id]===o.i?"checked":""}><span class="lt">${LTR[k]||k+1}</span><span>${esc(o.t)}</span></label>`).join("")
+ +`<button type="button" class="btn o ex-fl ${fl?"on":""}" data-a="flag">🚩 ${fl?"شيل العلامة":"علّم للمراجعة"}</button></div>`
+ +`<div class="ex-nav"><button class="btn o" data-a="prev" ${t.i?"":"disabled"}>→ السابق</button>`+(last?`<button class="btn g" data-a="finish">تسليم الامتحان</button>`:`<button class="btn" data-a="next">التالي ←</button>`)+`</div>`
+ +`<div class="row" style="margin-top:6px"><small class="mut">اختصارات: ← → للتنقل، 1–${Math.min(q.opts.length,9)} لاختيار الإجابة</small>`+(last?"":`<button class="btn o" data-a="finish" style="padding:6px 16px">تسليم</button>`)+`</div>`
+ +`<div class="dots">`+t.qs.map((x,k)=>`<button class="dot ${t.ans[x.id]!=null?"ans":""} ${t.fl[x.id]?"fl":""} ${k===t.i?"cur":""}" data-a="go" data-k="${k}" aria-label="سؤال ${k+1}">${k+1}</button>`).join("")+"</div>";tick()}
+function tick(){if(!TK)return;const s=Math.max(0,Math.ceil((TK.end-Date.now())/1000)),m=$("#tm");
+ if(m){m.textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");m.classList.toggle("low",s<=60);m.classList.toggle("mid",s>60&&s<=300)}
+ if(s<=300&&s>60&&!TK.w5){TK.w5=1;toast("⏰ فاضل أقل من 5 دقايق")}
+ if(s<=60&&s>0&&!TK.w1){TK.w1=1;toast("⚠️ فاضل أقل من دقيقة!")}
+ if(s<=0)finish(true)}
+function openFin(){const t=TK,all=t.qs.map((q,k)=>[q,k]),un=all.filter(([q])=>t.ans[q.id]==null),fl=all.filter(([q])=>t.fl[q.id]),ch=a=>a.map(([q,k])=>`<button type="button" class="dot" data-a="fgo" data-k="${k}">${k+1}</button>`).join("");
+ $("#finB").innerHTML=`<h3 style="margin-top:0">تسليم الامتحان؟</h3><p>أجبت على <b>${t.qs.length-un.length}</b> من ${t.qs.length} سؤال.</p>`
+ +(un.length?`<div class="warn">${un.length} سؤال من غير إجابة (دوس على الرقم ترجعله):<div class="dots" style="margin:8px 0 0">${ch(un)}</div></div>`:"")
+ +(fl.length?`<p style="margin-bottom:4px">🚩 معلّمة للمراجعة:</p><div class="dots" style="margin:0 0 12px">${ch(fl)}</div>`:"")
+ +`<button class="btn g" style="width:100%" data-a="fin_ok">أيوه، سلّم الامتحان</button><button class="btn o" style="width:100%;margin-top:8px" data-a="fin_no">ارجع للامتحان</button>`;$("#finD").showModal()}
+async function finish(auto){if(!TK)return;const t=TK;TK=null;clearInterval(timer);window.onbeforeunload=null;const fd=$("#finD");if(fd&&fd.open)fd.close();
  try{await send("POST","/api/attempts/"+t.id+"/submit",{answers:t.ans,switches:t.sw})}catch(e){}location.hash="#/result/"+t.id;if(auto)setTimeout(()=>alert("انتهى الوقت وتم تسليم الامتحان تلقائيًا"),300)}
 V.result=async id=>{const d=await api("/api/attempts/"+id);if(d.state!=="done"){location.hash="#/take/"+id;return null}
- return `<div class="card center"><h2 style="margin-top:0">${esc(d.title)}</h2><div class="big ${d.passed?"ok":"no"}">${d.pct}%</div><p>${d.passed?"🎉 ناجح":"❌ لم تجتز الامتحان"} — درجتك ${d.score} من ${d.total} (النجاح ${d.pass}%)</p><p class="mut">الوقت المستغرق: ${Math.floor(d.secs/60)} دقيقة و${d.secs%60} ثانية</p></div>`
- +(d.detail?"<h3>مراجعة الإجابات</h3>"+d.detail.map((x,k)=>`<div class="card"><b>${k+1}. ${esc(x.text)}</b>`+x.opts.map((o,i)=>`<div class="rv ${i===x.correct?"right":i===x.chosen?"wrong":""}">${i===x.correct?"✔":i===x.chosen?"✖":"•"} ${esc(o)}</div>`).join("")+(x.chosen<0?'<small class="mut">لم تجب على هذا السؤال</small>':"")+(x.expl?`<div class="note" style="margin-top:8px">💡 ${esc(x.expl)}</div>`:"")+"</div>").join(""):"")+`<p>${d.passed?`<a class="btn g" href="#/cert/${id}">🎓 شهادة النجاح</a> `:""}<a class="btn" href="#/">الرئيسية</a></p>`};
+ const dt=d.detail||[],okn=dt.filter(x=>x.chosen===x.correct).length,skn=dt.filter(x=>x.chosen<0).length,wrn=dt.length-okn-skn,pc=Math.max(0,Math.min(100,+d.pct||0)),tm=Math.floor(d.secs/60)+":"+String(d.secs%60).padStart(2,"0");
+ const st=(v,l)=>`<div><b>${v}</b><small>${l}</small></div>`,stat=s=>s==="right"?"right":s==="skip"?"skip":"wrong";
+ return `<div class="card rs ${d.passed?"ok":"no"}"><p class="mut" style="margin:0">${esc(d.title)}</p><div class="rs-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="bg" cx="60" cy="60" r="52" pathLength="100"/><circle class="rg" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="${pc} 100"/></svg><b>${d.pct}%</b></div>`
+ +`<h2 style="margin:0">${d.passed?"🎉 مبروك، نجحت":"لم تجتز الامتحان"}</h2><p class="mut" style="margin:4px 0 0">درجتك ${d.score} من ${d.total} • درجة النجاح ${d.pass}%</p>`
+ +`<div class="rs-st">`+(dt.length?st(okn,"إجابة صحيحة")+st(wrn,"إجابة خاطئة")+st(skn,"بدون إجابة"):st(d.score+" / "+d.total,"الدرجة"))+st(tm,"الوقت المستغرق")+`</div>`
+ +`<div class="row" style="justify-content:center;margin-top:16px">`+(d.passed?`<a class="btn g" href="#/cert/${id}">🎓 شهادة النجاح</a>`:"")+`<a class="btn" href="#/">الرئيسية</a><a class="btn o" href="#/my">نتائجي</a></div></div>`
+ +(dt.length?`<h3>مراجعة الإجابات</h3><div class="chips"><button class="chp on" data-a="rvf" data-f="all">الكل <b>${dt.length}</b></button><button class="chp" data-a="rvf" data-f="wrong">الغلط <b>${wrn}</b></button><button class="chp" data-a="rvf" data-f="skip">من غير إجابة <b>${skn}</b></button></div><div id="rvl" data-f="all">`
+  +dt.map((x,k)=>{const s=x.chosen<0?"skip":x.chosen===x.correct?"right":"wrong";return `<div class="card rvc" data-s="${s}"><b>${k+1}. ${esc(x.text)}</b>`+x.opts.map((o,i)=>`<div class="rv ${i===x.correct?"right":i===x.chosen?"wrong":""}">${i===x.correct?"✔":i===x.chosen?"✖":"•"} ${esc(o)}${i===x.chosen&&i!==x.correct?' <small class="mut">(إجابتك)</small>':""}${i===x.correct?' <small class="mut">(الصحيحة)</small>':""}</div>`).join("")+(x.chosen<0?'<small class="mut">لم تجب على هذا السؤال</small>':"")+(x.expl?`<div class="note" style="margin-top:8px">💡 ${esc(x.expl)}</div>`:"")+"</div>"}).join("")+"</div>":"")};
 /* مولّد QR بسيط (وضع البايت، تصحيح أخطاء M، إصدارات 1–10) من غير أي مكتبات خارجية */
 const qrMake=text=>{
  const bytes=[...new TextEncoder().encode(text)];
@@ -321,9 +345,12 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
   else if(a==="closeauth")$("#authD").close();
   else if(a==="logout"){apStop();await send("POST","/api/logout");location.hash="#/";await loadMe()}
   else if(a==="start"){if(!me){alert("سجّل دخول الأول");return}const cd=$("#xcode"),d=await send("POST","/api/exams/"+id+"/start",{code:cd?cd.value:""});location.hash="#/take/"+d.id}
-  else if(a==="pick"){const q=+b.dataset.q;TK.ans[q]=+b.dataset.o;send("PUT","/api/attempts/"+TK.id+"/answers",{answers:TK.ans}).catch(()=>{});drawQ()}
+  else if(a==="pick"){pickAns(+b.dataset.q,+b.dataset.o)}
+  else if(a==="flag"){const q=TK.qs[TK.i];TK.fl[q.id]=!TK.fl[q.id];drawQ()}
+  else if(a==="fgo"){$("#finD").close();TK.i=+b.dataset.k;drawQ()}else if(a==="fin_no"){$("#finD").close()}else if(a==="fin_ok"){await finish(false)}
+  else if(a==="rvf"){$("#rvl").dataset.f=b.dataset.f;document.querySelectorAll('.chp[data-a="rvf"]').forEach(c=>c.classList.toggle("on",c===b))}
   else if(a==="prev"){TK.i--;drawQ()}else if(a==="next"){TK.i++;drawQ()}else if(a==="go"){TK.i=+b.dataset.k;drawQ()}
-  else if(a==="finish"){const n=TK.qs.filter(x=>TK.ans[x.id]==null).length;if(confirm(n?`لسه فاضل ${n} سؤال من غير إجابة. تسلّم؟`:"تسلّم الامتحان؟")){await finish(false)}}
+  else if(a==="finish"){openFin()}
   else if(a==="pub"){await send("POST","/api/admin/exams/"+id+"/publish",{on:+b.dataset.on});route()}
   else if(a==="delexam"){if(confirm("حذف الامتحان وكل أسئلته ونتايجه نهائيًا؟")){await api("/api/admin/exams/"+id,{method:"DELETE"});route()}}
   else if(a==="renf"){const t=prompt("الاسم الجديد للقسم:",b.dataset.t);if(t){await send("PUT","/api/admin/folders/"+id,{title:t});route()}}
@@ -377,6 +404,11 @@ document.addEventListener("submit",async e=>{const f=e.target,k=f.dataset.f;if(!
   else if(k==="pw"){await send("POST","/api/me/password",o);f.reset();alert("تم تغيير كلمة السر ✔")}
   else if(k==="imp"){const d=await send("POST","/api/admin/exams/"+id+"/import",{text:o.text});alert(`تم استيراد ${d.ok} سؤال`+(d.bad?` وتم تجاهل ${d.bad} سطر غير صحيح`:""));route()}
  }catch(err){alert(err.message)}});
+/* اختصارات الكيبورد أثناء الامتحان: ← التالي، → السابق (الواجهة RTL)، 1-9 لاختيار إجابة */
+document.addEventListener("keydown",e=>{if(!TK||e.ctrlKey||e.metaKey||e.altKey||document.querySelector("dialog[open]"))return;const q=TK.qs[TK.i];
+ if(e.key==="ArrowLeft"){e.preventDefault();if(TK.i<TK.qs.length-1){TK.i++;drawQ()}}
+ else if(e.key==="ArrowRight"){e.preventDefault();if(TK.i>0){TK.i--;drawQ()}}
+ else if(/^[1-9]$/.test(e.key)){const o=q.opts[+e.key-1];if(o)pickAns(q.id,o.i)}});
 document.addEventListener("visibilitychange",()=>{if(TK&&document.hidden)TK.sw++});
 document.addEventListener("input",e=>{const t=e.target.dataset&&e.target.dataset.filter;if(!t)return;const v=e.target.value.trim().toLowerCase();document.querySelectorAll("#"+t+" tr[data-s]").forEach(tr=>{tr.style.display=tr.dataset.s.includes(v)?"":"none"})});
 document.addEventListener("click",e=>{if(e.target.closest("#side a"))document.body.classList.remove("sopen")});
