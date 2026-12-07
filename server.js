@@ -66,7 +66,7 @@ app.post('/api/me/password',auth,strict,wrap((q,r)=>{const u=db.prepare('SELECT 
  if(!bcrypt.compareSync(String(q.body.old||''),u.pass))return r.status(400).json({error:'كلمة السر الحالية غلط'});
  if(np.length<6)return r.status(400).json({error:'كلمة السر الجديدة 6 أحرف على الأقل'});
  db.prepare('UPDATE users SET pass=? WHERE id=?').run(bcrypt.hashSync(np,10),q.u.id);r.json({ok:1})}));
-app.get('/api/settings',(q,r)=>r.json({name:S.name,announce:S.announce,reg:!!S.reg,maint:!!S.maint}));
+app.get('/api/settings',(q,r)=>r.json({name:S.name,announce:S.announce,reg:!!S.reg,maint:!!S.maint,ai:!!(process.env.GEMINI_API_KEY||process.env.ANTHROPIC_API_KEY)}));
 
 /* ===== الطالب ===== */
 function finalize(a,when){
@@ -85,7 +85,7 @@ const PUB=a=>'(CASE WHEN '+a+'.publish_at>0 THEN '+a+'.publish_at<='+Date.now()+
    بيشتغل لو متغير البيئة TELEGRAM_BOT_TOKEN متحط. SITE_URL (اختياري) علشان الروابط جوه الرسايل.
    الطالب بيربط حسابه من "حسابي" برابط مؤقت، والبوت بيستقبل الرسايل بـ long polling (من غير ما تضبط webhook). */
 const TG_TOKEN=process.env.TELEGRAM_BOT_TOKEN||'',TG_BASE=(process.env.TELEGRAM_API||'https://api.telegram.org')+'/bot'+TG_TOKEN+'/',SITE=(process.env.SITE_URL||'').replace(/\/+$/,'');
-let TG_USER=(process.env.TELEGRAM_BOT_USERNAME||'').replace(/^@/,'');
+let TG_USER=(process.env.TELEGRAM_BOT_USERNAME||'').replace(/^@/,''),TG_ERR=TG_TOKEN?'جاري الاتصال بتليجرام…':'متغير TELEGRAM_BOT_TOKEN مش متحط في إعدادات الاستضافة (أو السيرفر ماتعملوش restart بعد ما اتضاف)';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)),hx=s=>String(s==null?'':s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 const cairo=t=>new Date(t).toLocaleString('ar-EG',{timeZone:'Africa/Cairo',dateStyle:'medium',timeStyle:'short'});
 const tgCall=async(m,b)=>{const r=await fetch(TG_BASE+m,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{}),signal:AbortSignal.timeout(45000)});return r.json()};
@@ -121,15 +121,94 @@ function tgHandle(up){const m=up.message;if(!m||!m.chat||m.chat.type!=='private'
  if(/^\/(status|me)/i.test(t)){const x=db.prepare('SELECT name FROM users WHERE tg_chat=?').get(chat);return void tgSend(chat,x?'✅ مربوط بحساب: <b>'+hx(x.name)+'</b>':'غير مربوط بأي حساب.')}
  tgSend(chat,'الأوامر المتاحة:\n/status — حالة الربط\n/stop — إيقاف الإشعارات')}
 async function tgPoll(){let off=0;
- try{const me=await tgCall('getMe');if(me.ok&&!TG_USER)TG_USER=me.result.username;console.log('[tg] bot '+(me.ok?'ready: @'+TG_USER:'error: '+me.description));await tgCall('deleteWebhook',{drop_pending_updates:false})}catch(e){console.log('[tg] startup failed:',e.message)}
+ for(;;){try{const me=await tgCall('getMe');if(me.ok){if(!TG_USER)TG_USER=me.result.username;TG_ERR='';console.log('[tg] bot ready: @'+TG_USER);break}
+   TG_ERR='تليجرام رفض الـ token ('+(me.description||'غير معروف')+') — راجع قيمة TELEGRAM_BOT_TOKEN';console.log('[tg] bot error: '+me.description)}
+  catch(e){TG_ERR='السيرفر مش قادر يوصل لتليجرام: '+e.message;console.log('[tg] startup failed:',e.message)}await sleep(30000)}
+ try{await tgCall('deleteWebhook',{drop_pending_updates:false})}catch(e){}
  for(;;){try{const j=await tgCall('getUpdates',{offset:off,timeout:25,allowed_updates:['message']});
    if(j.ok){for(const x of j.result){off=x.update_id+1;try{tgHandle(x)}catch(e){console.log('[tg] handle failed:',e.message)}}}else{console.log('[tg] getUpdates:',j.description);await sleep(8000)}}catch(e){await sleep(5000)}}}
 if(TG_TOKEN){tgPoll();let tgBusy=false;setInterval(async()=>{if(tgBusy)return;tgBusy=true;try{await tgSweep()}catch(e){console.log('[tg] sweep failed:',e.message)}tgBusy=false},15000)}
 const tgLim=rateLimit({windowMs:10*60000,max:20,message:{error:'محاولات كتير، استنى شوية'}});
-app.get('/api/me/telegram',auth,wrap((q,r)=>{const u=db.prepare('SELECT tg_chat FROM users WHERE id=?').get(q.u.id);r.json({enabled:!!TG_TOKEN&&!!TG_USER,bot:TG_USER,linked:!!(u&&u.tg_chat)})}));
+app.get('/api/me/telegram',auth,wrap((q,r)=>{const u=db.prepare('SELECT tg_chat FROM users WHERE id=?').get(q.u.id);const o={enabled:!!TG_TOKEN&&!!TG_USER,bot:TG_USER,linked:!!(u&&u.tg_chat)};if(q.u.role==='admin')o.diag={token:!!TG_TOKEN,error:TG_ERR,site:SITE||null};r.json(o)}));
 app.post('/api/me/telegram/code',auth,tgLim,wrap((q,r)=>{if(!TG_TOKEN||!TG_USER)return r.status(400).json({error:'إشعارات تليجرام مش مفعّلة لسه'});
  for(const [k,v] of tgCodes)if(v.uid===q.u.id||v.exp<Date.now())tgCodes.delete(k);const code=crypto.randomBytes(12).toString('base64url');tgCodes.set(code,{uid:q.u.id,exp:Date.now()+15*60000});r.json({url:'https://t.me/'+TG_USER+'?start='+code})}));
 app.delete('/api/me/telegram',auth,wrap((q,r)=>{db.prepare('UPDATE users SET tg_chat=NULL WHERE id=?').run(q.u.id);r.json({ok:1})}));
+/* ===== مساعد المحاضرة بالذكاء الاصطناعي (زي NotebookLM): ملخص، خريطة ذهنية، أسئلة، وسؤال وجواب على ملف الـ PDF =====
+   بيشتغل لو متغير البيئة GEMINI_API_KEY (مفتاح Google المجاني) أو ANTHROPIC_API_KEY متحط. AI_PROVIDER (gemini|anthropic)، AI_MODEL (اختياري)، AI_DAILY_LIMIT (عدد مرات الطالب في اليوم، الافتراضي 10، و0 = بلا حد).
+   النتايج (ملخص/خريطة/أسئلة) بتتخزّن في قاعدة البيانات، فأول طلب بس هو اللي بيكلّف، وباقي الطلاب بياخدوها جاهزة. */
+const GEM_KEY=process.env.GEMINI_API_KEY||'',ANT_KEY=process.env.ANTHROPIC_API_KEY||'';
+const AI_PROVIDER=(process.env.AI_PROVIDER||(GEM_KEY?'gemini':'anthropic')).toLowerCase()==='gemini'?'gemini':'anthropic';
+const AI_KEY=AI_PROVIDER==='gemini'?GEM_KEY:ANT_KEY,AI_MODEL=process.env.AI_MODEL||(AI_PROVIDER==='gemini'?'gemini-2.5-flash':'claude-sonnet-5-5');
+const AI_URL=AI_PROVIDER==='gemini'?(process.env.GEMINI_API_URL||'https://generativelanguage.googleapis.com')+'/v1beta/models/'+encodeURIComponent(AI_MODEL)+':generateContent':(process.env.ANTHROPIC_API_URL||'https://api.anthropic.com')+'/v1/messages';
+const AI_MAXMB=AI_PROVIDER==='gemini'?14:20;
+const AI_LIMIT=process.env.AI_DAILY_LIMIT===undefined||process.env.AI_DAILY_LIMIT===''?10:Math.max(0,parseInt(process.env.AI_DAILY_LIMIT,10)||0);
+db.exec("CREATE TABLE IF NOT EXISTS ai_cache(item_id INTEGER,mode TEXT,lang TEXT,content TEXT,created INTEGER,PRIMARY KEY(item_id,mode,lang));CREATE TABLE IF NOT EXISTS ai_usage(user_id INTEGER,day TEXT,n INTEGER DEFAULT 0,PRIMARY KEY(user_id,day));");
+const aiDay=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Cairo'});
+const aiUnl=u=>u.role==='admin'||!AI_LIMIT;
+const aiLeft=u=>aiUnl(u)?null:Math.max(0,AI_LIMIT-((db.prepare('SELECT n FROM ai_usage WHERE user_id=? AND day=?').get(u.id,aiDay())||{n:0}).n));
+const aiUse=(u,d)=>{if(!aiUnl(u))db.prepare('INSERT INTO ai_usage(user_id,day,n) VALUES(?,?,?) ON CONFLICT(user_id,day) DO UPDATE SET n=MAX(0,n+?)').run(u.id,aiDay(),Math.max(0,d),d)};
+const aiPdf=id=>{const it=db.prepare("SELECT id,title,file FROM items WHERE id=? AND type='pdf' AND file IS NOT NULL").get(id);if(!it||!/^[a-f0-9]{24}\.pdf$/.test(it.file))return null;const p=path.join(PDFS,it.file);try{return {it,p,size:fs.statSync(p).size}}catch(e){return null}};
+const AI_SYS=lang=>'إنت مساعد دراسة لطلاب التمريض. شغلك بس على المحاضرة (PDF) المرفقة: ماتضيفش معلومات من برّا المحاضرة، ولو حاجة مش مذكورة فيها قول كده بوضوح. ماتديش تشخيص أو علاج لحالات شخصية. '+(lang==='en'?'اكتب الرد كله بالإنجليزية الواضحة.':'اكتب الرد بالعربية المبسّطة (الفصحى السهلة)، وسيب المصطلحات الطبية بالإنجليزية بين قوسين لما تكون مهمة.');
+const AI_PROMPT={
+ summary:'اعمل ملخص منظّم للمحاضرة بصيغة Markdown: عنوان رئيسي بـ "# "، وأقسام بـ "## "، ونقاط بـ "- "، وخلّي الكلمات المهمة **بين نجمتين**. ركّز على اللي غالبًا بيجي في الامتحان، وخلّي الملخص حوالي 500 لـ 800 كلمة. اختم بقسم "## أهم المصطلحات" فيه تعريف مختصر لكل مصطلح. رجّع الملخص بس من غير أي مقدمة.',
+ mindmap:'اعمل خريطة ذهنية للمحاضرة. رجّع JSON فقط (من غير أي كلام تاني ولا ```) بالشكل ده: {"text":"عنوان المحاضرة","children":[{"text":"فرع","children":[{"text":"فرع فرعي"}]}]}. شروط: من 4 لـ 7 فروع رئيسية، وعمق مايزيدش عن 3 مستويات تحت الجذر، وكل نص قصير (مايزيدش عن 6 كلمات)، والعدد الكلي للعقد مايزيدش عن 45.',
+ quiz:'اعمل 10 أسئلة اختيار من متعدد من المحاضرة بمستويات صعوبة متنوعة. رجّع JSON فقط (من غير أي كلام تاني ولا ```) بالشكل ده: {"questions":[{"q":"نص السؤال","options":["أ","ب","ج","د"],"answer":0,"explanation":"سبب الإجابة الصحيحة من المحاضرة"}]}. شروط: 4 اختيارات بالظبط لكل سؤال، إجابة صحيحة واحدة بس، و"answer" رقم من 0 لـ 3، وغيّر مكان الإجابة الصحيحة بين الأسئلة، والشرح مختصر.'};
+async function aiCall(lang,pdfB64,history,question,maxTokens,json){
+ const hist=history||[];let res;
+ if(AI_PROVIDER==='gemini'){
+  const pdf={inline_data:{mime_type:'application/pdf',data:pdfB64}},contents=[];
+  if(hist.length){contents.push({role:'user',parts:[pdf,{text:hist[0].t}]});hist.slice(1).forEach(h=>contents.push({role:h.r==='a'?'model':'user',parts:[{text:h.t}]}));contents.push({role:'user',parts:[{text:question}]})}
+  else contents.push({role:'user',parts:[pdf,{text:question}]});
+  const gc={maxOutputTokens:Math.max(maxTokens,4096)+4096,temperature:0.4};if(json)gc.responseMimeType='application/json';
+  res=await fetch(AI_URL,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':AI_KEY},body:JSON.stringify({systemInstruction:{parts:[{text:AI_SYS(lang)}]},contents,generationConfig:gc}),signal:AbortSignal.timeout(240000)});
+  const j=await res.json().catch(()=>({}));if(!res.ok){const e=new Error((j.error&&j.error.message)||('HTTP '+res.status));e.status=res.status;throw e}
+  const c=(j.candidates||[])[0];if(!c||!c.content){const e=new Error((j.promptFeedback&&j.promptFeedback.blockReason)?'الطلب اتحجب: '+j.promptFeedback.blockReason:'الرد جه فاضي');throw e}
+  return (c.content.parts||[]).map(p=>p.text||'').join('\n').trim()}
+ const doc={type:'document',source:{type:'base64',media_type:'application/pdf',data:pdfB64},cache_control:{type:'ephemeral'}},msgs=[];
+ if(hist.length){msgs.push({role:'user',content:[doc,{type:'text',text:hist[0].t}]});hist.slice(1).forEach(h=>msgs.push({role:h.r==='a'?'assistant':'user',content:h.t}));msgs.push({role:'user',content:question})}
+ else msgs.push({role:'user',content:[doc,{type:'text',text:question}]});
+ res=await fetch(AI_URL,{method:'POST',headers:{'content-type':'application/json','x-api-key':AI_KEY,'anthropic-version':'2023-06-01'},body:JSON.stringify({model:AI_MODEL,max_tokens:maxTokens,system:AI_SYS(lang),messages:msgs}),signal:AbortSignal.timeout(240000)});
+ const j=await res.json().catch(()=>({}));if(!res.ok){const e=new Error((j.error&&j.error.message)||('HTTP '+res.status));e.status=res.status;throw e}
+ return (j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('\n').trim()}
+const aiJson=t=>{t=String(t).replace(/^\s*```(?:json)?\s*/i,'').replace(/\s*```\s*$/,'').trim();const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a<0||b<=a)throw new Error('الرد مش بصيغة صحيحة');return JSON.parse(t.slice(a,b+1))};
+const aiTxt=(s,n)=>String(s==null?'':s).replace(/\s+/g,' ').trim().slice(0,n);
+function aiClean(mode,raw){
+ if(mode==='summary'){const t=String(raw||'').trim();if(t.length<40)throw new Error('الملخص طلع فاضي');return t.slice(0,12000)}
+ const j=aiJson(raw);
+ if(mode==='mindmap'){let cnt=0;const walk=(n,d)=>{cnt++;const o={text:aiTxt(n&&n.text,90)||'—'};if(d<4&&Array.isArray(n&&n.children)&&cnt<80){const ch=n.children.slice(0,12).map(c=>walk(c,d+1)).filter(Boolean);if(ch.length)o.children=ch}return o};const t=walk(j,0);if(!t.children)throw new Error('الخريطة طلعت فاضية');return JSON.stringify(t)}
+ const qs=(Array.isArray(j.questions)?j.questions:[]).map(x=>({q:aiTxt(x&&x.q,400),options:Array.isArray(x&&x.options)?x.options.slice(0,4).map(o=>aiTxt(o,200)):[],answer:Number.isInteger(x&&x.answer)?x.answer:-1,explanation:aiTxt(x&&x.explanation,500)})).filter(x=>x.q&&x.options.length===4&&x.options.every(Boolean)&&x.answer>=0&&x.answer<4).slice(0,15);
+ if(qs.length<3)throw new Error('مقدرتش أطلّع أسئلة سليمة');return JSON.stringify({questions:qs})}
+const aiOut=(mode,s)=>mode==='summary'?s:JSON.parse(s);
+const aiErr=(e,q)=>{console.log('[ai] failed:',e.message);const m=String(e.message||'');
+ if(q.u.role==='admin')return 'خطأ من الذكاء الاصطناعي: '+m;
+ if(/page|pages/i.test(m)&&/100|1000|limit|exceed/i.test(m))return 'المحاضرة طويلة قوي والمساعد مش بيقدر يقراها';
+ if(e.status===429||e.status===529)return 'المساعد مشغول دلوقتي، جرّب بعد دقيقة';return 'المساعد الذكي مش متاح دلوقتي، جرّب بعد شوية'};
+const aiBusy=new Map(),aiLim=rateLimit({windowMs:60000,max:15,message:{error:'بالراحة شوية، استنى دقيقة'}});
+const aiReady=(q,r,f)=>{if(!AI_KEY){r.status(503).json({error:'المساعد الذكي مش مفعّل لسه'});return false}if(!f){r.status(404).json({error:'الملف مش موجود أو مش PDF'});return false}
+ if(f.size>AI_MAXMB*1048576){r.status(413).json({error:'ملف الـ PDF كبير قوي (أكتر من '+AI_MAXMB+' ميجا) والمساعد مش بيقدر يقراه'});return false}return true};
+app.get('/api/ai/status',auth,wrap((q,r)=>{const f=q.query.id?aiPdf(+q.query.id):null;r.json({enabled:!!AI_KEY,left:aiLeft(q.u),limit:aiUnl(q.u)?null:AI_LIMIT,title:f?f.it.title:null,pdf:!!f,model:q.u.role==='admin'?AI_PROVIDER+':'+AI_MODEL:undefined,maxMb:AI_MAXMB})}));
+app.post('/api/ai/:id/ask',auth,aiLim,async(q,r)=>{try{
+ const f=aiPdf(+q.params.id);if(!aiReady(q,r,f))return;const lang=q.body.lang==='en'?'en':'ar',question=aiTxt(q.body.question,800);if(question.length<2)return r.status(400).json({error:'اكتب سؤالك الأول'});
+ const hist=(Array.isArray(q.body.history)?q.body.history:[]).slice(-6).map(h=>({r:h&&h.r==='a'?'a':'u',t:aiTxt(h&&h.t,1500)})).filter(h=>h.t);
+ const msgs=[];hist.forEach(h=>{if(msgs.length&&msgs[msgs.length-1].r===h.r)msgs[msgs.length-1].t+='\n'+h.t;else msgs.push(h)});while(msgs.length&&msgs[0].r!=='u')msgs.shift();
+ if(msgs.length&&msgs[msgs.length-1].r==='u')msgs.pop();
+ const left=aiLeft(q.u);if(left!==null&&left<=0)return r.status(429).json({error:'خلص حدك اليومي من المساعد الذكي ('+AI_LIMIT+' مرات). جرّب بكرة.'});
+ aiUse(q.u,1);
+ try{const first=msgs.length?msgs[0].t:'';const history=msgs.length?msgs:null;
+  const ans=await aiCall(lang,fs.readFileSync(f.p).toString('base64'),history,question,1200);r.json({answer:ans,left:aiLeft(q.u)})}
+ catch(e){aiUse(q.u,-1);r.status(e.status===429?429:502).json({error:aiErr(e,q)})}
+}catch(e){console.error(e);r.status(500).json({error:'خطأ في السيرفر'})}});
+app.post('/api/ai/:id/:mode',auth,aiLim,async(q,r)=>{try{
+ const mode=q.params.mode;if(!AI_PROMPT[mode])return r.status(400).json({error:'نوع غير معروف'});const f=aiPdf(+q.params.id);if(!aiReady(q,r,f))return;
+ const lang=q.body.lang==='en'?'en':'ar',fresh=q.u.role==='admin'&&!!q.body.fresh,id=f.it.id;
+ if(!fresh){const c=db.prepare('SELECT content FROM ai_cache WHERE item_id=? AND mode=? AND lang=?').get(id,mode,lang);if(c)return r.json({mode,lang,cached:true,data:aiOut(mode,c.content),left:aiLeft(q.u)})}
+ const key=id+':'+mode+':'+lang;if(aiBusy.has(key)&&!fresh){try{const s=await aiBusy.get(key);return r.json({mode,lang,cached:true,data:aiOut(mode,s),left:aiLeft(q.u)})}catch(e){return r.status(502).json({error:aiErr(e,q)})}}
+ const left=aiLeft(q.u);if(left!==null&&left<=0)return r.status(429).json({error:'خلص حدك اليومي من المساعد الذكي ('+AI_LIMIT+' مرات). جرّب بكرة.'});
+ aiUse(q.u,1);
+ const job=(async()=>{const raw=await aiCall(lang,fs.readFileSync(f.p).toString('base64'),null,AI_PROMPT[mode],mode==='summary'?3500:3000,mode!=='summary');const s=aiClean(mode,raw);db.prepare('INSERT OR REPLACE INTO ai_cache(item_id,mode,lang,content,created) VALUES(?,?,?,?,?)').run(id,mode,lang,s,Date.now());return s})();
+ aiBusy.set(key,job);
+ try{const s=await job;r.json({mode,lang,cached:false,data:aiOut(mode,s),left:aiLeft(q.u)})}catch(e){aiUse(q.u,-1);r.status(e.status===429?429:502).json({error:aiErr(e,q)})}finally{aiBusy.delete(key)}
+}catch(e){console.error(e);r.status(500).json({error:'خطأ في السيرفر'})}});
 const codeTries=new Map();
 app.get('/api/exams',wrap((q,r)=>{let uid=0;try{uid=jwt.verify(q.cookies.t,SECRET).id}catch{}
  r.json(db.prepare("SELECT e.id,e.title,e.descr,e.minutes,e.pass_pct,e.tries,e.opens,e.closes,(CASE WHEN e.code IS NOT NULL AND e.code!='' THEN 1 ELSE 0 END) AS has_code,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id AND user_id=?) AS used FROM exams e WHERE "+PUB('e')+" ORDER BY e.id DESC").all(uid))}));
