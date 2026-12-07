@@ -96,8 +96,8 @@ function aiMd(t){const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");let h
   else if(m=/^[-*•]\s+(.*)$/.exec(l)){if(ol){h+="</ol>";ol=false}if(!ul){h+="<ul>";ul=true}h+=`<li>${inl(m[1])}</li>`}
   else if(m=/^\d+[.)]\s+(.*)$/.exec(l)){if(ul){h+="</ul>";ul=false}if(!ol){h+="<ol>";ol=true}h+=`<li>${inl(m[1])}</li>`}
   else{cl();h+=`<p>${inl(l)}</p>`}}cl();return h}
-function aiMap(tree){const PAL=["#2f4bd8","#16a34a","#d97706","#db2777","#0891b2","#7c3aed","#dc2626"],FS=15,LH=21,PX=14,PY=9,GX=64,GY=14,MC=18;
- const wrapT=t=>{const out=[];let c="";for(const x of String(t).split(/\s+/)){if(c&&(c+" "+x).length>MC){out.push(c);c=x}else c=c?c+" "+x:x}if(c)out.push(c);return out.slice(0,3)};
+function aiMap(tree){const PAL=["#2f4bd8","#16a34a","#d97706","#db2777","#0891b2","#7c3aed","#dc2626"],FS=15,LH=21,PX=14,PY=9,GX=64,GY=14,MC=22;
+ const wrapT=t=>{const out=[];let c="";for(const x of String(t).split(/\s+/)){if(c&&(c+" "+x).length>MC){out.push(c);c=x}else c=c?c+" "+x:x}if(c)out.push(c);return out.slice(0,7)};
  (function prep(n,d,col){n.d=d;n.col=col;n.l=wrapT(n.text);n.w=Math.max(72,Math.max(...n.l.map(s=>[...s].length))*8.8+PX*2);n.h=n.l.length*LH+PY*2;(n.children||[]).forEach((c,i)=>prep(c,d+1,d===0?PAL[i%PAL.length]:col))})(tree,0,"#1b2340");
  const cw=[];(function m(n){cw[n.d]=Math.max(cw[n.d]||0,n.w);(n.children||[]).forEach(m)})(tree);const cx=[];let acc=0;cw.forEach((w,i)=>{cx[i]=acc;acc+=w+GX});const W=Math.round(acc-GX+40);
  let y=20;(function lay(n){if(!n.children){n.y=y+n.h/2;y+=n.h+GY}else{n.children.forEach(lay);n.y=(n.children[0].y+n.children[n.children.length-1].y)/2}})(tree);const H=Math.round(y+10);
@@ -212,14 +212,20 @@ V.take=async id=>{const d=await api("/api/attempts/"+id);if(d.state==="done"){lo
 const LTR="أبجدهو";
 function toast(m){let el=$("#toast");if(!el){el=document.createElement("div");el.id="toast";el.setAttribute("role","status");document.body.appendChild(el)}el.textContent=m;el.className="show";clearTimeout(toast.t);toast.t=setTimeout(()=>{el.className=""},3500)}
 function pickAns(qid,oi){TK.ans[qid]=oi;send("PUT","/api/attempts/"+TK.id+"/answers",{answers:TK.ans}).catch(e=>{if(e&&/انتهى/.test(e.message||""))finish(true)});drawQ()}
+const FSZ=[.85,1,1.15,1.3,1.5];
+const exFk=()=>{let k=1;try{const v=parseInt(localStorage.getItem("exFs"),10);if(v>=0&&v<FSZ.length)k=v}catch(e){}return k};
+const exSave=()=>send("PUT","/api/attempts/"+TK.id+"/answers",{answers:TK.ans}).catch(e=>{if(e&&/انتهى/.test(e.message||""))finish(true)});
+/* شاشة الامتحان على نمط Exam Live: الأسئلة على الشمال، وعلى اليمين الوقت وأرقام الأسئلة وتسليم الامتحان */
 function drawQ(){const t=TK,q=t.qs[t.i],n=t.qs.length,done=t.qs.filter(x=>t.ans[x.id]!=null).length,pc=Math.round(done/n*100),last=t.i===n-1,fl=!!t.fl[q.id];
- $("#app").innerHTML=`<div class="ex-bar"><div class="ex-top"><b>${esc(t.title)}</b><span id="tm" class="chip"></span></div><div class="ex-prog" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${done}"><i style="width:${pc}%"></i></div><small class="mut">تمت الإجابة على ${done} من ${n}</small></div>`
- +`<div class="card ex-q"><div class="row"><span class="bd">سؤال ${t.i+1} من ${n}</span><span class="mut">${q.points} درجة</span></div><h3 class="ex-qt">${esc(q.text)}</h3>`
+ if(t.fk==null)t.fk=exFk();const fk=t.fk;
+ $("#app").innerHTML=`<div class="ex-lay"><div class="ex-main"><div class="card ex-q" style="--fs:${FSZ[fk]}"><div class="row"><span class="bd">سؤال ${t.i+1} من ${n}</span><span class="ex-fz" role="group" aria-label="حجم الخط"><button type="button" class="ib2" data-a="exfs" data-d="-1" ${fk===0?"disabled":""} aria-label="تصغير الخط">A−</button><button type="button" class="ib2" data-a="exfs" data-d="1" ${fk===FSZ.length-1?"disabled":""} aria-label="تكبير الخط">A+</button></span><span class="mut">${q.points} درجة</span></div><h3 class="ex-qt">${esc(q.text)}</h3>`
  +q.opts.map((o,k)=>`<label class="ex-o ${t.ans[q.id]===o.i?"on":""}"><input type="radio" name="o" data-a="pick" data-q="${q.id}" data-o="${o.i}" ${t.ans[q.id]===o.i?"checked":""}><span class="lt">${LTR[k]||k+1}</span><span>${esc(o.t)}</span></label>`).join("")
  +`<button type="button" class="btn o ex-fl ${fl?"on":""}" data-a="flag">🚩 ${fl?"شيل العلامة":"علّم للمراجعة"}</button></div>`
- +`<div class="ex-nav"><button class="btn o" data-a="prev" ${t.i?"":"disabled"}>→ السابق</button>`+(last?`<button class="btn g" data-a="finish">تسليم الامتحان</button>`:`<button class="btn" data-a="next">التالي ←</button>`)+`</div>`
- +`<div class="row" style="margin-top:6px"><small class="mut">اختصارات: ← → للتنقل، 1–${Math.min(q.opts.length,9)} لاختيار الإجابة</small>`+(last?"":`<button class="btn o" data-a="finish" style="padding:6px 16px">تسليم</button>`)+`</div>`
- +`<div class="dots">`+t.qs.map((x,k)=>`<button class="dot ${t.ans[x.id]!=null?"ans":""} ${t.fl[x.id]?"fl":""} ${k===t.i?"cur":""}" data-a="go" data-k="${k}" aria-label="سؤال ${k+1}">${k+1}</button>`).join("")+"</div>";tick()}
+ +`<div class="ex-nav"><button class="btn o" data-a="prev" ${t.i?"":"disabled"}>← Previous</button>`+(last?`<button class="btn g" data-a="savefinish">Save &amp; Submit</button>`:`<button class="btn" data-a="savenext">Save &amp; Next →</button>`)+`</div>`
+ +`<p class="mut" style="font-size:12px;margin:4px 0 0;text-align:center">اختصارات: ← → للتنقل، 1–${Math.min(q.opts.length,9)} لاختيار الإجابة</p></div>`
+ +`<aside class="ex-side"><div class="card ex-st"><b class="ex-ti">${esc(t.title)}</b><span id="tm" class="chip ex-tm"></span><button type="button" class="btn g sm ex-subm" data-a="finish">تسليم</button><div class="ex-prog" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${done}"><i style="width:${pc}%"></i></div><small class="mut">تمت الإجابة على ${done} من ${n}</small></div>`
+ +`<div class="card ex-pal"><b>أسئلة الامتحان</b><div class="dots">`+t.qs.map((x,k)=>`<button class="dot ${t.ans[x.id]!=null?"ans":""} ${t.fl[x.id]?"fl":""} ${k===t.i?"cur":""}" data-a="go" data-k="${k}" aria-label="سؤال ${k+1}">${k+1}</button>`).join("")+`</div>`
+ +`<div class="ex-lg"><span><i class="a"></i>تمت الإجابة</span><span><i></i>لم يُجب</span><span><i class="f"></i>للمراجعة</span></div><button class="btn g" data-a="finish" style="width:100%;min-height:46px">تسليم الامتحان</button></div></aside></div>`;tick()}
 function tick(){if(!TK)return;const s=Math.max(0,Math.ceil((TK.end-Date.now())/1000)),m=$("#tm");
  if(m){m.textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");m.classList.toggle("low",s<=60);m.classList.toggle("mid",s>60&&s<=300)}
  if(s<=300&&s>60&&!TK.w5){TK.w5=1;toast("⏰ فاضل أقل من 5 دقايق")}
@@ -438,6 +444,9 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
   else if(a==="aipng"){aiPng()}
   else if(a==="qpdf"){await qbPdf(+id||0,b.dataset.ans==="1",b)}
   else if(a==="mvi"){const el=b.closest(".fr"),d=+b.dataset.d;let s=el;do{s=d<0?s.previousElementSibling:s.nextElementSibling}while(s&&s.dataset.t!==el.dataset.t);if(!s)return;b.disabled=true;try{await send("POST","/api/admin/items/"+id+"/move",{dir:d});d<0?s.before(el):s.after(el);el.scrollIntoView({block:"nearest"})}finally{b.disabled=false}}
+  else if(a==="savenext"){exSave();if(TK.i<TK.qs.length-1){TK.i++;drawQ()}}
+  else if(a==="savefinish"){exSave();openFin()}
+  else if(a==="exfs"){TK.fk=Math.max(0,Math.min(FSZ.length-1,(TK.fk==null?exFk():TK.fk)+(+b.dataset.d)));try{localStorage.setItem("exFs",TK.fk)}catch(x){}drawQ()}
   else if(a==="flag"){const q=TK.qs[TK.i];TK.fl[q.id]=!TK.fl[q.id];drawQ()}
   else if(a==="fgo"){$("#finD").close();TK.i=+b.dataset.k;drawQ()}else if(a==="fin_no"){$("#finD").close()}else if(a==="fin_ok"){await finish(false)}
   else if(a==="rvf"){$("#rvl").dataset.f=b.dataset.f;document.querySelectorAll('.chp[data-a="rvf"]').forEach(c=>c.classList.toggle("on",c===b))}
@@ -561,10 +570,10 @@ document.addEventListener("change",async e=>{const t=e.target;
  if(t.id==="regPhoto"){try{REG_PHOTO=t.files[0]?await imgToJpeg(t.files[0]):null;const pv=$("#regPv");pv.style.backgroundImage=REG_PHOTO?`url(${REG_PHOTO})`:"";pv.textContent=REG_PHOTO?"":"+";$("#authM").textContent=""}catch(err){REG_PHOTO=null;t.value="";$("#authM").textContent=err.message}}
  else if(t.id==="pfPhoto"){try{const p=await imgToJpeg(t.files[0]);await send("POST","/api/me/avatar",{photo:p});await loadMe()}catch(err){alert(err.message||"حصلت مشكلة في رفع الصورة");t.value=""}}
  else if(t.id==="honorT"){try{await send("POST","/api/me/honor",{show:t.checked});if(me)me.honor=t.checked}catch(err){t.checked=!t.checked;alert(err.message)}}});
-/* اختصارات الكيبورد أثناء الامتحان: ← التالي، → السابق (الواجهة RTL)، 1-9 لاختيار إجابة */
+/* اختصارات الكيبورد أثناء الامتحان: → حفظ والتالي، ← السابق (زي ترتيب الأزرار)، 1-9 لاختيار إجابة */
 document.addEventListener("keydown",e=>{if(!TK||e.ctrlKey||e.metaKey||e.altKey||document.querySelector("dialog[open]"))return;const q=TK.qs[TK.i];
- if(e.key==="ArrowLeft"){e.preventDefault();if(TK.i<TK.qs.length-1){TK.i++;drawQ()}}
- else if(e.key==="ArrowRight"){e.preventDefault();if(TK.i>0){TK.i--;drawQ()}}
+ if(e.key==="ArrowRight"){e.preventDefault();if(TK.i<TK.qs.length-1){exSave();TK.i++;drawQ()}}
+ else if(e.key==="ArrowLeft"){e.preventDefault();if(TK.i>0){TK.i--;drawQ()}}
  else if(/^[1-9]$/.test(e.key)){const o=q.opts[+e.key-1];if(o)pickAns(q.id,o.i)}});
 document.addEventListener("visibilitychange",()=>{if(TK&&document.hidden)TK.sw++});
 document.addEventListener("input",e=>{const t=e.target.dataset&&e.target.dataset.filter;if(!t)return;const v=e.target.value.trim().toLowerCase();document.querySelectorAll("#"+t+" tr[data-s]").forEach(tr=>{tr.style.display=tr.dataset.s.includes(v)?"":"none"})});

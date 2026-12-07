@@ -270,6 +270,38 @@ body.dragging{user-select:none;-webkit-user-select:none;cursor:grabbing}body.dra
 
 .hh-u{display:flex;align-items:center;gap:14px;min-width:0}.hh-u h1{overflow-wrap:anywhere}
 .hh-av{flex:none;line-height:0;border-radius:50%}.hh-av .av{border:3px solid rgba(255,255,255,.9);box-shadow:0 4px 14px rgba(0,0,0,.22);box-sizing:border-box}
+
+/* ===== مساعد المحاضرة ===== */
+.aimd h3,.aimd h4,.aimd h5{margin:16px 0 6px}.aimd ul,.aimd ol{padding-inline-start:22px;margin:6px 0}.aimd li{margin:5px 0;line-height:1.9}.aimd p{margin:6px 0;line-height:1.9}
+.ai-bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.aimap{overflow:auto;background:#fff;border:1px solid var(--bd);border-radius:14px;max-height:72vh;direction:rtl}.aimap svg{display:block}
+.ai-load{text-align:center;padding:34px 10px;color:var(--mut);line-height:1.9}
+.spin{display:inline-block;width:18px;height:18px;border:3px solid var(--bd);border-top-color:var(--pri);border-radius:50%;animation:spn .8s linear infinite;vertical-align:-3px;margin-inline-end:8px}@keyframes spn{to{transform:rotate(360deg)}}
+.aic{max-height:55vh;overflow:auto;padding:4px}.aic .m{padding:10px 14px;border-radius:16px;margin:8px 0;max-width:92%;line-height:1.8;overflow-wrap:anywhere}
+.aic .m.u{background:var(--pri);color:#fff;margin-inline-start:auto;border-end-end-radius:4px}.aic .m.a{background:var(--bg);border-end-start-radius:4px}.aic .m.e{background:#fee2e2;color:#991b1b}
+.aic .m p{margin:4px 0}
+button.ex-o{width:100%;text-align:start;font:inherit;color:inherit;background:transparent}
+.ex-o.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}.ex-o.ok .lt{background:var(--ok);color:#fff;border-color:var(--ok)}
+.ex-o.bad{border-color:var(--no);background:color-mix(in srgb,var(--no) 12%,transparent)}.ex-o.bad .lt{background:var(--no);color:#fff;border-color:var(--no)}
+
+/* ===== شاشة الامتحان على نمط Exam Live ===== */
+.ex-lay{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;direction:ltr;align-items:start;margin-top:14px}
+.ex-main,.ex-side{direction:rtl;min-width:0}.ex-nav{direction:ltr}
+.ex-side{position:sticky;top:76px;display:flex;flex-direction:column;gap:12px}
+.ex-st{display:flex;flex-direction:column;gap:8px;padding:14px}.ex-ti{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ex-tm{font-size:26px;padding:6px 18px;align-self:center;letter-spacing:1px}
+.ex-st .ex-prog{margin:2px 0}.ex-subm{display:none}@media(max-width:899px){.ex-subm{display:inline-flex}}
+.ex-pal{padding:14px}.ex-pal .dots{margin:12px 0}
+.ex-lg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mut);margin-bottom:12px}
+.ex-lg i{display:inline-block;width:12px;height:12px;border-radius:4px;vertical-align:-1px;margin-inline-end:5px;background:var(--bg);border:1.5px solid var(--bd)}
+.ex-lg i.a{background:var(--pri);border-color:var(--pri)}.ex-lg i.f{background:#f59e0b;border-color:#f59e0b}
+.ex-fz{display:inline-flex;gap:6px}.ex-fz .ib2{width:auto;min-width:42px;padding:0 10px;font-weight:800}.ex-fz .ib2:disabled{opacity:.4}
+.ex-q .ex-qt{font-size:calc(clamp(18px,3.8vw,22px)*var(--fs,1))}.ex-q .ex-o span:last-child{font-size:calc(1rem*var(--fs,1))}
+.ex-q .ex-o .lt{font-size:calc(1rem*var(--fs,1));width:calc(34px*var(--fs,1));height:calc(34px*var(--fs,1))}
+@media(max-width:899px){.ex-lay{grid-template-columns:1fr;gap:12px}.ex-side{display:contents}
+ .ex-st{order:-2;position:sticky;top:64px;z-index:5;display:grid;grid-template-columns:1fr auto auto;gap:6px 10px;align-items:center;padding:10px 14px;box-shadow:var(--sh)}
+ .ex-st .ex-prog,.ex-st small{grid-column:1/-1}.ex-tm{font-size:18px;padding:4px 12px;align-self:auto}
+ .ex-main{order:-1}.ex-pal{order:1}}
 </style></head><body>
 <nav><div class="w"><div style="display:flex;align-items:center;gap:10px"><button class="btn o" id="menuB" data-a="menu" aria-label="القائمة">☰</button><a class="logo" href="#/"><span class="lm"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 11l2 2 4-4"/></svg></span><span class="ln">Nursing Mode</span></a></div><div id="navR"></div></div></nav>
 <div class="shell"><aside id="side"></aside><div class="mainw"><div id="ann"></div><main id="app"></main></div></div><div id="ov" data-a="menu"></div><div id="tabs" role="navigation" aria-label="التنقل الرئيسي"></div>

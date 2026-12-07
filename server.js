@@ -151,7 +151,7 @@ const aiPdf=id=>{const it=db.prepare("SELECT id,title,file FROM items WHERE id=?
 const AI_SYS=lang=>'إنت مساعد دراسة لطلاب التمريض. شغلك بس على المحاضرة (PDF) المرفقة: ماتضيفش معلومات من برّا المحاضرة، ولو حاجة مش مذكورة فيها قول كده بوضوح. ماتديش تشخيص أو علاج لحالات شخصية. '+(lang==='en'?'اكتب الرد كله بالإنجليزية الواضحة.':'اكتب الرد بالعربية المبسّطة (الفصحى السهلة)، وسيب المصطلحات الطبية بالإنجليزية بين قوسين لما تكون مهمة.');
 const AI_PROMPT={
  summary:'اعمل ملخص منظّم للمحاضرة بصيغة Markdown: عنوان رئيسي بـ "# "، وأقسام بـ "## "، ونقاط بـ "- "، وخلّي الكلمات المهمة **بين نجمتين**. ركّز على اللي غالبًا بيجي في الامتحان، وخلّي الملخص حوالي 500 لـ 800 كلمة. اختم بقسم "## أهم المصطلحات" فيه تعريف مختصر لكل مصطلح. رجّع الملخص بس من غير أي مقدمة.',
- mindmap:'اعمل خريطة ذهنية للمحاضرة. رجّع JSON فقط (من غير أي كلام تاني ولا ```) بالشكل ده: {"text":"عنوان المحاضرة","children":[{"text":"فرع","children":[{"text":"فرع فرعي"}]}]}. شروط: من 4 لـ 7 فروع رئيسية، وعمق مايزيدش عن 3 مستويات تحت الجذر، وكل نص قصير (مايزيدش عن 6 كلمات)، والعدد الكلي للعقد مايزيدش عن 45.',
+ mindmap:'اعمل خريطة ذهنية شاملة وتفصيلية للمحاضرة كلها من أولها لآخرها. اقرا كل الصفحات قبل ما ترد وماتتجاهلش أي جزء (خصوصًا آخر المحاضرة). كل عنوان رئيسي أو قسم في المحاضرة لازم يبقى فرع رئيسي بنفس ترتيب ظهوره. تحت كل فرع حط النقاط اللي بتتذاكر للامتحان على حسب الموجود في المحاضرة (تعريفات، أسباب، أعراض وعلامات، تشخيص، علاج، رعاية تمريضية، مضاعفات، أرقام وقيم طبيعية). ماتخترعش أي معلومة مش مكتوبة في المحاضرة. رجّع JSON فقط (من غير أي كلام تاني ولا ```) بالشكل ده: {"text":"عنوان المحاضرة","children":[{"text":"فرع","children":[{"text":"فرع فرعي","children":[{"text":"نقطة"}]}]}]}. شروط: من 6 لـ 12 فرع رئيسي حسب طول المحاضرة، وعمق لحد 4 مستويات تحت الجذر، وكل نص مختصر بس معناه كامل (لحد 12 كلمة)، والعدد الكلي للعقد من 50 لـ 120 حسب طول المحاضرة.',
  quiz:'اعمل 10 أسئلة اختيار من متعدد من المحاضرة بمستويات صعوبة متنوعة. رجّع JSON فقط (من غير أي كلام تاني ولا ```) بالشكل ده: {"questions":[{"q":"نص السؤال","options":["أ","ب","ج","د"],"answer":0,"explanation":"سبب الإجابة الصحيحة من المحاضرة"}]}. شروط: 4 اختيارات بالظبط لكل سؤال، إجابة صحيحة واحدة بس، و"answer" رقم من 0 لـ 3، وغيّر مكان الإجابة الصحيحة بين الأسئلة، والشرح مختصر.'};
 async function aiCall(lang,pdfB64,history,question,maxTokens,json){
  const hist=history||[];let res;
@@ -159,7 +159,7 @@ async function aiCall(lang,pdfB64,history,question,maxTokens,json){
   const pdf={inline_data:{mime_type:'application/pdf',data:pdfB64}},contents=[];
   if(hist.length){contents.push({role:'user',parts:[pdf,{text:hist[0].t}]});hist.slice(1).forEach(h=>contents.push({role:h.r==='a'?'model':'user',parts:[{text:h.t}]}));contents.push({role:'user',parts:[{text:question}]})}
   else contents.push({role:'user',parts:[pdf,{text:question}]});
-  const gc={maxOutputTokens:Math.max(maxTokens,4096)+4096,temperature:0.4};if(json)gc.responseMimeType='application/json';
+  const gc={maxOutputTokens:json?16384:8192,temperature:json?0.2:0.4};if(json)gc.responseMimeType='application/json';
   res=await fetch(AI_URL,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':AI_KEY},body:JSON.stringify({systemInstruction:{parts:[{text:AI_SYS(lang)}]},contents,generationConfig:gc}),signal:AbortSignal.timeout(240000)});
   const j=await res.json().catch(()=>({}));if(!res.ok){const e=new Error((j.error&&j.error.message)||('HTTP '+res.status));e.status=res.status;throw e}
   const c=(j.candidates||[])[0];if(!c||!c.content){const e=new Error((j.promptFeedback&&j.promptFeedback.blockReason)?'الطلب اتحجب: '+j.promptFeedback.blockReason:'الرد جه فاضي');throw e}
@@ -175,9 +175,10 @@ const aiTxt=(s,n)=>String(s==null?'':s).replace(/\s+/g,' ').trim().slice(0,n);
 function aiClean(mode,raw){
  if(mode==='summary'){const t=String(raw||'').trim();if(t.length<40)throw new Error('الملخص طلع فاضي');return t.slice(0,12000)}
  const j=aiJson(raw);
- if(mode==='mindmap'){let cnt=0;const walk=(n,d)=>{cnt++;const o={text:aiTxt(n&&n.text,90)||'—'};if(d<4&&Array.isArray(n&&n.children)&&cnt<80){const ch=n.children.slice(0,12).map(c=>walk(c,d+1)).filter(Boolean);if(ch.length)o.children=ch}return o};const t=walk(j,0);if(!t.children)throw new Error('الخريطة طلعت فاضية');return JSON.stringify(t)}
+ if(mode==='mindmap'){let cnt=0;const walk=(n,d)=>{cnt++;const o={text:aiTxt(n&&n.text,140)||'—'};if(d<5&&Array.isArray(n&&n.children)&&cnt<200){const ch=n.children.slice(0,16).map(c=>walk(c,d+1)).filter(Boolean);if(ch.length)o.children=ch}return o};const t=walk(j,0);if(!t.children)throw new Error('الخريطة طلعت فاضية');return JSON.stringify(t)}
  const qs=(Array.isArray(j.questions)?j.questions:[]).map(x=>({q:aiTxt(x&&x.q,400),options:Array.isArray(x&&x.options)?x.options.slice(0,4).map(o=>aiTxt(o,200)):[],answer:Number.isInteger(x&&x.answer)?x.answer:-1,explanation:aiTxt(x&&x.explanation,500)})).filter(x=>x.q&&x.options.length===4&&x.options.every(Boolean)&&x.answer>=0&&x.answer<4).slice(0,15);
  if(qs.length<3)throw new Error('مقدرتش أطلّع أسئلة سليمة');return JSON.stringify({questions:qs})}
+const aiNodes=n=>1+((n&&n.children)||[]).reduce((s,c)=>s+aiNodes(c),0),aiCk=m=>m==='mindmap'?'mindmap2':m;
 const aiOut=(mode,s)=>mode==='summary'?s:JSON.parse(s);
 const aiErr=(e,q)=>{console.log('[ai] failed:',e.message);const m=String(e.message||'');
  if(q.u.role==='admin')return 'خطأ من الذكاء الاصطناعي: '+m;
@@ -201,11 +202,14 @@ app.post('/api/ai/:id/ask',auth,aiLim,async(q,r)=>{try{
 app.post('/api/ai/:id/:mode',auth,aiLim,async(q,r)=>{try{
  const mode=q.params.mode;if(!AI_PROMPT[mode])return r.status(400).json({error:'نوع غير معروف'});const f=aiPdf(+q.params.id);if(!aiReady(q,r,f))return;
  const lang=q.body.lang==='en'?'en':'ar',fresh=q.u.role==='admin'&&!!q.body.fresh,id=f.it.id;
- if(!fresh){const c=db.prepare('SELECT content FROM ai_cache WHERE item_id=? AND mode=? AND lang=?').get(id,mode,lang);if(c)return r.json({mode,lang,cached:true,data:aiOut(mode,c.content),left:aiLeft(q.u)})}
+ if(!fresh){const c=db.prepare('SELECT content FROM ai_cache WHERE item_id=? AND mode=? AND lang=?').get(id,aiCk(mode),lang);if(c)return r.json({mode,lang,cached:true,data:aiOut(mode,c.content),left:aiLeft(q.u)})}
  const key=id+':'+mode+':'+lang;if(aiBusy.has(key)&&!fresh){try{const s=await aiBusy.get(key);return r.json({mode,lang,cached:true,data:aiOut(mode,s),left:aiLeft(q.u)})}catch(e){return r.status(502).json({error:aiErr(e,q)})}}
  const left=aiLeft(q.u);if(left!==null&&left<=0)return r.status(429).json({error:'خلص حدك اليومي من المساعد الذكي ('+AI_LIMIT+' مرات). جرّب بكرة.'});
  aiUse(q.u,1);
- const job=(async()=>{const raw=await aiCall(lang,fs.readFileSync(f.p).toString('base64'),null,AI_PROMPT[mode],mode==='summary'?3500:3000,mode!=='summary');const s=aiClean(mode,raw);db.prepare('INSERT OR REPLACE INTO ai_cache(item_id,mode,lang,content,created) VALUES(?,?,?,?,?)').run(id,mode,lang,s,Date.now());return s})();
+ const job=(async()=>{const pdf=fs.readFileSync(f.p).toString('base64'),tk=mode==='summary'?3500:mode==='mindmap'?6000:3000;
+  let s=aiClean(mode,await aiCall(lang,pdf,null,AI_PROMPT[mode],tk,mode!=='summary'));
+  if(mode==='mindmap'&&aiNodes(JSON.parse(s))<25){try{const s2=aiClean(mode,await aiCall(lang,pdf,null,AI_PROMPT.mindmap+'\n\nتنبيه: المحاولة السابقة طلعت ناقصة وقليلة الفروع. وسّع الخريطة وغطّي كل أقسام المحاضرة بتفاصيل أكتر.',tk,true));if(aiNodes(JSON.parse(s2))>aiNodes(JSON.parse(s)))s=s2}catch(e){console.log('[ai] retry failed:',e.message)}}
+  db.prepare('INSERT OR REPLACE INTO ai_cache(item_id,mode,lang,content,created) VALUES(?,?,?,?,?)').run(id,aiCk(mode),lang,s,Date.now());return s})();
  aiBusy.set(key,job);
  try{const s=await job;r.json({mode,lang,cached:false,data:aiOut(mode,s),left:aiLeft(q.u)})}catch(e){aiUse(q.u,-1);r.status(e.status===429?429:502).json({error:aiErr(e,q)})}finally{aiBusy.delete(key)}
 }catch(e){console.error(e);r.status(500).json({error:'خطأ في السيرفر'})}});
