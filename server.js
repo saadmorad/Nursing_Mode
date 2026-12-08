@@ -239,7 +239,7 @@ app.get('/api/attempts/:id',auth,wrap((q,r)=>{
  const a=getAtt(q.params.id,q.u.id);if(!a)return r.status(404).json({error:'المحاولة مش موجودة'});
  const e=db.prepare('SELECT * FROM exams WHERE id=?').get(a.exam_id),Q={};db.prepare('SELECT * FROM questions WHERE exam_id=?').all(a.exam_id).forEach(x=>Q[x.id]=x);
  const ord=JSON.parse(a.ord).filter(o=>Q[o.q]),ans=JSON.parse(a.answers);
- if(!a.finished)return r.json({state:'active',title:e.title,left:a.deadline-Date.now(),answers:ans,
+ if(!a.finished)return r.json({state:'active',title:e.title,left:a.deadline-Date.now(),submit_in:Math.max(0,Math.ceil(a.started+(a.deadline-a.started)/2-Date.now())),answers:ans,
   qs:ord.map(o=>{const x=Q[o.q],op=JSON.parse(x.opts);return{id:x.id,text:x.text,points:x.points,opts:o.o.map(i=>({i,t:op[i]}))}})});
  const pct=a.total?Math.round(a.score/a.total*100):0,res={state:'done',title:e.title,pass:e.pass_pct,score:a.score,total:a.total,pct,passed:pct>=e.pass_pct,cert:pct>=certMin(e),cert_min:certMin(e),secs:Math.round((a.finished-a.started)/1000)};
  if(e.show_ans)res.detail=ord.map(o=>{const x=Q[o.q];return{text:x.text,opts:JSON.parse(x.opts),correct:x.correct,chosen:ans[x.id]==null?-1:ans[x.id],expl:x.expl||''}});
@@ -248,7 +248,8 @@ const cleanAns=(b,a)=>{const ids=new Set(JSON.parse(a.ord).map(o=>o.q)),o={};for
 app.put('/api/attempts/:id/answers',auth,wrap((q,r)=>{const a=getAtt(q.params.id,q.u.id);if(!a||a.finished)return r.status(400).json({error:'انتهى الوقت'});
  db.prepare('UPDATE attempts SET answers=? WHERE id=?').run(JSON.stringify(cleanAns(q.body.answers,a)),a.id);r.json({ok:1})}));
 app.post('/api/attempts/:id/submit',auth,wrap((q,r)=>{let a=getAtt(q.params.id,q.u.id);if(!a)return r.status(404).json({error:'المحاولة مش موجودة'});
- if(!a.finished){db.prepare('UPDATE attempts SET answers=? WHERE id=?').run(JSON.stringify(cleanAns(q.body.answers,a)),a.id);a=db.prepare('SELECT * FROM attempts WHERE id=?').get(a.id);finalize(a,Date.now())}
+ if(!a.finished){const wait=a.started+(a.deadline-a.started)/2-Date.now();if(wait>0)return r.status(403).json({error:'مينفعش تسلّم الامتحان قبل ما يعدّي نص الوقت. التسليم هيتاح بعد '+Math.ceil(wait/60000)+' دقيقة.',wait:Math.ceil(wait)});
+  db.prepare('UPDATE attempts SET answers=? WHERE id=?').run(JSON.stringify(cleanAns(q.body.answers,a)),a.id);a=db.prepare('SELECT * FROM attempts WHERE id=?').get(a.id);finalize(a,Date.now())}
  db.prepare('UPDATE attempts SET switches=? WHERE id=?').run(num(q.body.switches,0,0,999),a.id);r.json({ok:1})}));
 /* رقم الشهادة موقّع (HMAC) علشان كود الـ QR ميتخمّنش ولا حد يقدر يألّف شهادة */
 const certSig=id=>crypto.createHmac('sha256',SECRET).update('cert:'+id).digest('hex').slice(0,10).toUpperCase();
