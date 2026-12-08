@@ -212,20 +212,26 @@ V.take=async id=>{const d=await api("/api/attempts/"+id);if(d.state==="done"){lo
 const LTR="أبجدهو";
 function toast(m){let el=$("#toast");if(!el){el=document.createElement("div");el.id="toast";el.setAttribute("role","status");document.body.appendChild(el)}el.textContent=m;el.className="show";clearTimeout(toast.t);toast.t=setTimeout(()=>{el.className=""},3500)}
 function pickAns(qid,oi){TK.ans[qid]=oi;send("PUT","/api/attempts/"+TK.id+"/answers",{answers:TK.ans}).catch(e=>{if(e&&/انتهى/.test(e.message||""))finish(true)});drawQ()}
-const FSZ=[.85,1,1.15,1.3,1.5];
+const FSZ=[.85,1,1.2,1.4,1.65];
 const exFk=()=>{let k=1;try{const v=parseInt(localStorage.getItem("exFs"),10);if(v>=0&&v<FSZ.length)k=v}catch(e){}return k};
 const exSave=()=>send("PUT","/api/attempts/"+TK.id+"/answers",{answers:TK.ans}).catch(e=>{if(e&&/انتهى/.test(e.message||""))finish(true)});
-/* شاشة الامتحان على نمط Exam Live: الأسئلة على الشمال، وعلى اليمين الوقت وأرقام الأسئلة وتسليم الامتحان */
-function drawQ(){const t=TK,q=t.qs[t.i],n=t.qs.length,done=t.qs.filter(x=>t.ans[x.id]!=null).length,pc=Math.round(done/n*100),last=t.i===n-1,fl=!!t.fl[q.id];
- if(t.fk==null)t.fk=exFk();const fk=t.fk;
- $("#app").innerHTML=`<div class="ex-lay"><div class="ex-main"><div class="card ex-q" style="--fs:${FSZ[fk]}"><div class="row"><span class="bd">سؤال ${t.i+1} من ${n}</span><span class="ex-fz" role="group" aria-label="حجم الخط"><button type="button" class="ib2" data-a="exfs" data-d="-1" ${fk===0?"disabled":""} aria-label="تصغير الخط">A−</button><button type="button" class="ib2" data-a="exfs" data-d="1" ${fk===FSZ.length-1?"disabled":""} aria-label="تكبير الخط">A+</button></span><span class="mut">${q.points} درجة</span></div><h3 class="ex-qt">${esc(q.text)}</h3>`
- +q.opts.map((o,k)=>`<label class="ex-o ${t.ans[q.id]===o.i?"on":""}"><input type="radio" name="o" data-a="pick" data-q="${q.id}" data-o="${o.i}" ${t.ans[q.id]===o.i?"checked":""}><span class="lt">${LTR[k]||k+1}</span><span>${esc(o.t)}</span></label>`).join("")
- +`<button type="button" class="btn o ex-fl ${fl?"on":""}" data-a="flag">🚩 ${fl?"شيل العلامة":"علّم للمراجعة"}</button></div>`
- +`<div class="ex-nav"><button class="btn o" data-a="prev" ${t.i?"":"disabled"}>← Previous</button>`+(last?`<button class="btn g" data-a="savefinish">Save &amp; Submit</button>`:`<button class="btn" data-a="savenext">Save &amp; Next →</button>`)+`</div>`
- +`<p class="mut" style="font-size:12px;margin:4px 0 0;text-align:center">اختصارات: ← → للتنقل، 1–${Math.min(q.opts.length,9)} لاختيار الإجابة</p></div>`
- +`<aside class="ex-side"><div class="card ex-st"><b class="ex-ti">${esc(t.title)}</b><span id="tm" class="chip ex-tm"></span><button type="button" class="btn g sm ex-subm" data-a="finish">تسليم</button><div class="ex-prog" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${done}"><i style="width:${pc}%"></i></div><small class="mut">تمت الإجابة على ${done} من ${n}</small></div>`
- +`<div class="card ex-pal"><b>أسئلة الامتحان</b><div class="dots">`+t.qs.map((x,k)=>`<button class="dot ${t.ans[x.id]!=null?"ans":""} ${t.fl[x.id]?"fl":""} ${k===t.i?"cur":""}" data-a="go" data-k="${k}" aria-label="سؤال ${k+1}">${k+1}</button>`).join("")+`</div>`
- +`<div class="ex-lg"><span><i class="a"></i>تمت الإجابة</span><span><i></i>لم يُجب</span><span><i class="f"></i>للمراجعة</span></div><button class="btn g" data-a="finish" style="width:100%;min-height:46px">تسليم الامتحان</button></div></aside></div>`;tick()}
+const wmUrl=n=>{const t=String(n||"").replace(/[<>&"'`]/g,"").slice(0,40),svg=`<svg xmlns="http://www.w3.org/2000/svg" width="280" height="160"><text x="140" y="86" transform="rotate(-24 140 80)" text-anchor="middle" font-family="Cairo,Tahoma,Arial,sans-serif" font-size="22" fill="#000" fill-opacity=".06">${t}</text></svg>`;return "url('data:image/svg+xml;utf8,"+encodeURIComponent(svg)+"')"};
+/* شاشة الامتحان على نمط Exam Live: السؤال على الشمال، وعلى اليمين الوقت والمستخدم وحالة الأسئلة وأرقامها وأزرار Profile / Instructions / End Test */
+function drawQ(){const t=TK,q=t.qs[t.i],n=t.qs.length;t.vis=t.vis||{};t.vis[q.id]=1;if(t.fk==null)t.fk=exFk();const fk=t.fk,last=t.i===n-1,fl=!!t.fl[q.id];
+ const st=x=>t.ans[x.id]!=null?"a":t.vis[x.id]?"na":"nv",cA=t.qs.filter(x=>st(x)==="a").length,cN=t.qs.filter(x=>st(x)==="na").length,cV=n-cA-cN,cM=t.qs.filter(x=>t.fl[x.id]).length,nm=me?me.name:"";
+ const lg=(c,cl,l)=>`<span><i class="pq ${cl}">${c}</i>${l}</span>`;
+ $("#app").innerHTML=`<div class="ex-hdr">${esc(t.title)}</div><div class="ex-lay"><div class="ex-main"><div class="ex-q" style="--fs:${FSZ[fk]};--wm:${wmUrl(nm)}">`
+ +`<div class="ex-qh"><b dir="auto">Question No. ${t.i+1}</b><span class="ex-fz" role="group" aria-label="Font size"><button type="button" data-a="exfs" data-d="-1" ${fk===0?"disabled":""} aria-label="Smaller text">A<sup>−</sup></button><button type="button" data-a="exfs" data-d="0" aria-label="Default text size">A</button><button type="button" data-a="exfs" data-d="1" ${fk===FSZ.length-1?"disabled":""} aria-label="Larger text">A<sup>+</sup></button></span></div>`
+ +`<div class="ex-qb"><p class="ex-qt" dir="auto">${esc(q.text)}</p>`
+ +q.opts.map(o=>`<label class="ex-ro ${t.ans[q.id]===o.i?"on":""}" dir="auto"><input type="radio" name="o" data-a="pick" data-q="${q.id}" data-o="${o.i}" ${t.ans[q.id]===o.i?"checked":""}><span>${esc(o.t)}</span></label>`).join("")+`</div>`
+ +`<div class="ex-nav"><button type="button" class="xb xb-g" data-a="${last?"savefinish":"savenext"}">${last?"Save &amp; Submit":"Save &amp; Next"}</button><label class="xb xb-w"><input type="checkbox" data-a="flag" ${fl?"checked":""}> Mark for Review</label><button type="button" class="xb xb-b" data-a="prev" ${t.i?"":"disabled"}>Previous</button></div></div></div>`
+ +`<aside class="ex-side"><div class="ex-top"><span class="ex-ph">${avt(nm,me&&me.avatar,88)}</span><div class="ex-tw"><div class="ex-tl">Time Remaining</div><span id="tm" class="chip ex-tm"></span></div><button type="button" class="xb xb-g ex-end2" data-a="finish">End Test</button></div>`
+ +`<div class="ex-user">User : <b>${esc(nm)}</b></div>`
+ +`<div class="ex-box"><div class="ex-nq">Number of questions : <b>${n}</b></div><div class="ex-lg2">${lg(cA,"a","Answered")}${lg(cN,"na","Not Answered")}${lg(cV,"nv","Not Visited")}${lg(cM,"mk","Marked")}</div></div>`
+ +`<div class="ex-box ex-pg">`+t.qs.map((x,k)=>`<button type="button" class="pq ${st(x)} ${t.fl[x.id]?"mk":""} ${k===t.i?"cur":""}" data-a="go" data-k="${k}" aria-label="Question ${k+1}">${k+1}</button>`).join("")+`</div>`
+ +`<div class="ex-acts"><button type="button" class="xb xb-t" data-a="exinfo" data-w="p">Profile</button><button type="button" class="xb xb-t" data-a="exinfo" data-w="i">Instructions</button><button type="button" class="xb xb-x" data-a="finish">End Test</button></div></aside></div>`;tick()}
+function exInfo(w){const t=TK;$("#finB").innerHTML=w==="p"?`<h3 style="margin-top:0">👤 Profile</h3><div style="display:flex;align-items:center;gap:14px;margin:12px 0">${avt(me.name,me.avatar,72)}<div><b>${esc(me.name)}</b><br><small class="mut">${adm()?"مدير":"طالب"}</small></div></div><button class="btn o" style="width:100%" data-a="fin_no">رجوع للامتحان</button>`
+ :`<h3 style="margin-top:0">📋 Instructions</h3><ul style="padding-inline-start:20px;line-height:1.9;margin:8px 0 14px"><li>التوقيت بيبدأ من لحظة الدخول، والامتحان بيتسلّم تلقائيًا لما الوقت يخلص.</li><li>إجاباتك بتتحفظ تلقائيًا، وتقدر تنتقل لأي سؤال من الأرقام على اليمين.</li><li>🟩 Answered • 🟧 Not Answered (دخلت السؤال ومجاوبتش) • ⬜ Not Visited • 🟪 Marked for Review.</li><li>تغيير التبويب أو الخروج من الصفحة أثناء الامتحان بيتسجّل.</li><li>لتسليم الامتحان اضغط <b>End Test</b>.</li></ul><button class="btn o" style="width:100%" data-a="fin_no">رجوع للامتحان</button>`;$("#finD").showModal()}
 function tick(){if(!TK)return;const s=Math.max(0,Math.ceil((TK.end-Date.now())/1000)),m=$("#tm");
  if(m){m.textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");m.classList.toggle("low",s<=60);m.classList.toggle("mid",s>60&&s<=300)}
  if(s<=300&&s>60&&!TK.w5){TK.w5=1;toast("⏰ فاضل أقل من 5 دقايق")}
@@ -446,7 +452,8 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
   else if(a==="mvi"){const el=b.closest(".fr"),d=+b.dataset.d;let s=el;do{s=d<0?s.previousElementSibling:s.nextElementSibling}while(s&&s.dataset.t!==el.dataset.t);if(!s)return;b.disabled=true;try{await send("POST","/api/admin/items/"+id+"/move",{dir:d});d<0?s.before(el):s.after(el);el.scrollIntoView({block:"nearest"})}finally{b.disabled=false}}
   else if(a==="savenext"){exSave();if(TK.i<TK.qs.length-1){TK.i++;drawQ()}}
   else if(a==="savefinish"){exSave();openFin()}
-  else if(a==="exfs"){TK.fk=Math.max(0,Math.min(FSZ.length-1,(TK.fk==null?exFk():TK.fk)+(+b.dataset.d)));try{localStorage.setItem("exFs",TK.fk)}catch(x){}drawQ()}
+  else if(a==="exinfo"){exInfo(b.dataset.w)}
+  else if(a==="exfs"){const d=+b.dataset.d;TK.fk=d===0?1:Math.max(0,Math.min(FSZ.length-1,(TK.fk==null?exFk():TK.fk)+d));try{localStorage.setItem("exFs",TK.fk)}catch(x){}drawQ()}
   else if(a==="flag"){const q=TK.qs[TK.i];TK.fl[q.id]=!TK.fl[q.id];drawQ()}
   else if(a==="fgo"){$("#finD").close();TK.i=+b.dataset.k;drawQ()}else if(a==="fin_no"){$("#finD").close()}else if(a==="fin_ok"){await finish(false)}
   else if(a==="rvf"){$("#rvl").dataset.f=b.dataset.f;document.querySelectorAll('.chp[data-a="rvf"]').forEach(c=>c.classList.toggle("on",c===b))}

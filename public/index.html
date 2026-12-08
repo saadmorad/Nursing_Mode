@@ -284,24 +284,49 @@ button.ex-o{width:100%;text-align:start;font:inherit;color:inherit;background:tr
 .ex-o.ok{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}.ex-o.ok .lt{background:var(--ok);color:#fff;border-color:var(--ok)}
 .ex-o.bad{border-color:var(--no);background:color-mix(in srgb,var(--no) 12%,transparent)}.ex-o.bad .lt{background:var(--no);color:#fff;border-color:var(--no)}
 
-/* ===== شاشة الامتحان على نمط Exam Live ===== */
-.ex-lay{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;direction:ltr;align-items:start;margin-top:14px}
-.ex-main,.ex-side{direction:rtl;min-width:0}.ex-nav{direction:ltr}
-.ex-side{position:sticky;top:76px;display:flex;flex-direction:column;gap:12px}
-.ex-st{display:flex;flex-direction:column;gap:8px;padding:14px}.ex-ti{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ex-tm{font-size:26px;padding:6px 18px;align-self:center;letter-spacing:1px}
-.ex-st .ex-prog{margin:2px 0}.ex-subm{display:none}@media(max-width:899px){.ex-subm{display:inline-flex}}
-.ex-pal{padding:14px}.ex-pal .dots{margin:12px 0}
-.ex-lg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mut);margin-bottom:12px}
-.ex-lg i{display:inline-block;width:12px;height:12px;border-radius:4px;vertical-align:-1px;margin-inline-end:5px;background:var(--bg);border:1.5px solid var(--bd)}
-.ex-lg i.a{background:var(--pri);border-color:var(--pri)}.ex-lg i.f{background:#f59e0b;border-color:#f59e0b}
-.ex-fz{display:inline-flex;gap:6px}.ex-fz .ib2{width:auto;min-width:42px;padding:0 10px;font-weight:800}.ex-fz .ib2:disabled{opacity:.4}
-.ex-q .ex-qt{font-size:calc(clamp(18px,3.8vw,22px)*var(--fs,1))}.ex-q .ex-o span:last-child{font-size:calc(1rem*var(--fs,1))}
-.ex-q .ex-o .lt{font-size:calc(1rem*var(--fs,1));width:calc(34px*var(--fs,1));height:calc(34px*var(--fs,1))}
-@media(max-width:899px){.ex-lay{grid-template-columns:1fr;gap:12px}.ex-side{display:contents}
- .ex-st{order:-2;position:sticky;top:64px;z-index:5;display:grid;grid-template-columns:1fr auto auto;gap:6px 10px;align-items:center;padding:10px 14px;box-shadow:var(--sh)}
- .ex-st .ex-prog,.ex-st small{grid-column:1/-1}.ex-tm{font-size:18px;padding:4px 12px;align-self:auto}
- .ex-main{order:-1}.ex-pal{order:1}}
+/* ===== شاشة الامتحان على نمط Exam Live (TCS-style) ===== */
+.ex-hdr{background:#0b8c8c;color:#fff;text-align:center;font-weight:800;font-size:clamp(18px,3vw,26px);padding:10px 14px;border-radius:6px;margin:12px 0 14px;overflow-wrap:anywhere}
+.ex-lay{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;direction:ltr;align-items:start}
+.ex-main,.ex-side{direction:rtl;min-width:0}
+.ex-q{background:var(--card) var(--wm) repeat;border:1px solid var(--bd);border-radius:6px;overflow:hidden;box-shadow:var(--sh)}
+.ex-qh{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:1px solid var(--bd);direction:ltr}
+.ex-qh b{font-size:calc(1.05rem*var(--fs,1))}
+.ex-fz{display:inline-flex;gap:6px;direction:ltr}.ex-fz button{background:#2f9bd8;color:#fff;border:0;border-radius:4px;min-width:42px;height:32px;font:inherit;font-weight:800;cursor:pointer}.ex-fz button:disabled{opacity:.45;cursor:default}.ex-fz sup{font-size:.65em}
+.ex-qb{padding:16px 16px 22px;min-height:260px}
+.ex-qt{font-size:calc(1.1rem*var(--fs,1));line-height:1.85;margin:0 0 18px;overflow-wrap:anywhere}
+.ex-ro{display:flex;align-items:flex-start;gap:12px;padding:10px 10px;border-radius:8px;cursor:pointer;margin:2px 0}
+.ex-ro:hover{background:color-mix(in srgb,#2f9bd8 9%,transparent)}.ex-ro.on{background:color-mix(in srgb,#0f8f6b 12%,transparent)}
+.ex-ro input{flex:none;width:20px;height:20px;margin-top:5px;accent-color:#0f8f6b}
+.ex-ro span{font-size:calc(1.05rem*var(--fs,1));line-height:1.7;overflow-wrap:anywhere}
+.ex-nav{display:flex;flex-wrap:wrap;gap:10px;padding:12px 14px;border-top:1px solid var(--bd);background:color-mix(in srgb,var(--card) 92%,#000 0%);direction:ltr;align-items:center}
+.xb{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:inherit;font-weight:700;padding:9px 20px;min-height:42px;border-radius:5px;border:1px solid transparent;cursor:pointer}
+.xb:disabled{opacity:.45;cursor:default}
+.xb-g{background:#0f8f6b;color:#fff}.xb-b{background:#2f6fd8;color:#fff}.xb-t{background:#0b8c8c;color:#fff}.xb-x{background:var(--bg);color:var(--mut);border-color:var(--bd)}
+.xb-w{background:var(--card);color:var(--tx);border-color:var(--bd)}.xb-w input{width:18px;height:18px;accent-color:#7b3fe4}
+.ex-side{position:sticky;top:76px;display:flex;flex-direction:column;gap:10px}
+.ex-top{display:flex;align-items:center;gap:14px;justify-content:space-between;direction:ltr}
+.ex-ph .av{border-radius:8px;border:1px solid var(--bd)}
+.ex-tw{flex:1;text-align:center}.ex-tl{font-size:1.05rem;color:var(--tx)}
+.ex-tm.chip{background:none;color:#1565c0;padding:0;font-size:44px;font-weight:700;line-height:1.2;letter-spacing:1px;box-shadow:none}.ex-tm.chip.mid{color:#d97706}.ex-tm.chip.low{color:#dc2626}
+.ex-end2{display:none}
+.ex-user{background:color-mix(in srgb,#2f9bd8 14%,var(--card));border:1px solid color-mix(in srgb,#2f9bd8 35%,var(--bd));padding:8px 12px;border-radius:4px;overflow-wrap:anywhere}
+.ex-box{background:color-mix(in srgb,#2f9bd8 10%,var(--card));border:1px solid color-mix(in srgb,#2f9bd8 30%,var(--bd));border-radius:4px;padding:12px}
+.ex-nq{font-size:1.05rem;padding-bottom:8px;border-bottom:1px solid color-mix(in srgb,#2f9bd8 30%,var(--bd));margin-bottom:10px}
+.ex-lg2{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;font-size:12px;direction:ltr}.ex-lg2 span{display:flex;align-items:center;gap:8px}
+.pq{display:inline-grid;place-items:center;min-width:38px;height:38px;border-radius:4px;border:1px solid #cfd8e6;background:#fff;color:#16213a;font:inherit;font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+i.pq{min-width:30px;height:28px;font-style:normal;font-size:13px;box-shadow:none}
+.pq.a{background:#0f8f6b;border-color:#0f8f6b;color:#fff}.pq.na{background:#f4511e;border-color:#f4511e;color:#fff}.pq.nv{background:#fff;color:#16213a}
+.pq.mk{background:#7b3fe4;border-color:#7b3fe4;color:#fff;border-radius:50% 50% 4px 4px}
+button.pq{cursor:pointer;width:42px;height:42px}button.pq.cur{outline:3px solid #2f6fd8;outline-offset:1px}
+.ex-pg{display:flex;flex-wrap:wrap;gap:10px;max-height:290px;overflow:auto;direction:ltr}
+.ex-acts{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:6px 0}
+@media(max-width:899px){
+ .ex-lay{grid-template-columns:1fr;gap:12px}.ex-side{display:contents}
+ .ex-top{order:-2;position:sticky;top:64px;z-index:6;background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:8px 12px;box-shadow:var(--sh)}
+ .ex-ph,.ex-user{display:none}.ex-tl{font-size:12px;color:var(--mut)}.ex-tm.chip{font-size:28px}.ex-tw{text-align:start}.ex-end2{display:inline-flex}
+ .ex-main{order:-1}.ex-box,.ex-acts{order:1}.ex-qb{min-height:180px}
+ .ex-nav{position:sticky;bottom:0;z-index:5;padding:10px calc(10px + env(safe-area-inset-left,0px)) calc(10px + env(safe-area-inset-bottom,0px))}
+ .ex-nav .xb{padding:9px 14px}}
 </style></head><body>
 <nav><div class="w"><div style="display:flex;align-items:center;gap:10px"><button class="btn o" id="menuB" data-a="menu" aria-label="القائمة">☰</button><a class="logo" href="#/"><span class="lm"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 11l2 2 4-4"/></svg></span><span class="ln">Nursing Mode</span></a></div><div id="navR"></div></div></nav>
 <div class="shell"><aside id="side"></aside><div class="mainw"><div id="ann"></div><main id="app"></main></div></div><div id="ov" data-a="menu"></div><div id="tabs" role="navigation" aria-label="التنقل الرئيسي"></div>
