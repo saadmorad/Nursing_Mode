@@ -60,7 +60,7 @@ app.delete('/api/me/avatar',auth,wrap((q,r)=>{rmAvatar(db.prepare('SELECT avatar
 app.post('/api/me/honor',auth,wrap((q,r)=>{db.prepare('UPDATE users SET hide_honor=? WHERE id=?').run(q.body.show?0:1,q.u.id);r.json({ok:1})}));
 app.get('/api/avatar/:f',(q,r)=>{const m=/^([0-9a-f]{24})\.jpg$/.exec(q.params.f);if(!m)return r.sendStatus(404);r.sendFile(m[1]+'.jpg',{root:AV,dotfiles:'allow',maxAge:'365d',immutable:true},e=>{if(e&&!r.headersSent)r.sendStatus(404)})});
 /* لوحة الشرف: أعلى 10 طلاب بمتوسط أفضل درجة في كل امتحان (الأعلى متوسط، وعند التعادل الأكتر امتحانات ثم الأسرع). الطالب يقدر يخفي نفسه من حسابه */
-app.get('/api/honor',wrap((q,r)=>{const rows=db.prepare(`SELECT u.id,u.name,u.avatar,COUNT(*) AS n,ROUND(AVG(b.pct),1) AS avg,SUM(b.secs) AS secs FROM (SELECT a.user_id,a.exam_id,MAX(CASE WHEN a.total>0 THEN a.score*100.0/a.total ELSE 0 END) AS pct,MIN(a.finished-a.started) AS secs FROM attempts a WHERE a.finished IS NOT NULL GROUP BY a.user_id,a.exam_id) b JOIN users u ON u.id=b.user_id WHERE u.role='student' AND IFNULL(u.banned,0)=0 AND IFNULL(u.hide_honor,0)=0 GROUP BY u.id HAVING AVG(b.pct)>0 ORDER BY avg DESC,n DESC,secs ASC LIMIT 10`).all();
+app.get('/api/honor',wrap((q,r)=>{const rows=db.prepare(`SELECT u.id,u.name,u.avatar,COUNT(*) AS n,ROUND(AVG(b.pct),1) AS avg,SUM(b.secs) AS secs FROM (SELECT a.user_id,a.exam_id,MAX(CASE WHEN a.total>0 THEN a.score*100.0/a.total ELSE 0 END) AS pct,MIN(a.finished-a.started) AS secs FROM attempts a WHERE a.finished IS NOT NULL AND IFNULL(a.pending,0)=0 GROUP BY a.user_id,a.exam_id) b JOIN users u ON u.id=b.user_id WHERE u.role='student' AND IFNULL(u.banned,0)=0 AND IFNULL(u.hide_honor,0)=0 GROUP BY u.id HAVING AVG(b.pct)>0 ORDER BY avg DESC,n DESC,secs ASC LIMIT 10`).all();
  r.json(rows.map((x,i)=>({rank:i+1,name:String(x.name||'').trim().split(/\s+/).slice(0,2).join(' '),avatar:x.avatar||null,avg:x.avg,n:x.n})))}));
 app.post('/api/me/password',auth,strict,wrap((q,r)=>{const u=db.prepare('SELECT pass FROM users WHERE id=?').get(q.u.id),np=String(q.body.new||'');
  if(!bcrypt.compareSync(String(q.body.old||''),u.pass))return r.status(400).json({error:'كلمة السر الحالية غلط'});
@@ -70,9 +70,10 @@ app.get('/api/settings',(q,r)=>r.json({name:S.name,announce:S.announce,reg:!!S.r
 
 /* ===== الطالب ===== */
 function finalize(a,when){
- const qs=db.prepare('SELECT id,correct,points FROM questions WHERE exam_id=?').all(a.exam_id),ans=JSON.parse(a.answers||'{}');
- let sc=0,tot=0;qs.forEach(x=>{tot+=x.points;if(ans[x.id]===x.correct)sc+=x.points});
- const rr=db.prepare('UPDATE attempts SET finished=?,score=?,total=? WHERE id=? AND finished IS NULL').run(when,sc,tot,a.id);if(rr.changes)tgResult(a.id)}
+ const qs=db.prepare('SELECT id,correct,points,qtype FROM questions WHERE exam_id=?').all(a.exam_id),ans=JSON.parse(a.answers||'{}'),ids=new Set(JSON.parse(a.ord||'[]').map(o=>o.q));
+ let sc=0,tot=0,ess=0;qs.forEach(x=>{tot+=x.points;if(x.qtype==='essay'){if(ids.has(x.id))ess++}else if(ans[x.id]===x.correct)sc+=x.points});
+ const rr=db.prepare('UPDATE attempts SET finished=?,score=?,total=?,pending=? WHERE id=? AND finished IS NULL').run(when,sc,tot,ess?1:0,a.id);
+ if(rr.changes){if(ess)tgPending(a.id);else tgResult(a.id)}}
 const getAtt=(id,uid)=>{let a=db.prepare('SELECT * FROM attempts WHERE id=? AND user_id=?').get(id,uid);
  if(a&&!a.finished&&Date.now()>a.deadline){finalize(a,a.deadline);a=db.prepare('SELECT * FROM attempts WHERE id=?').get(a.id)}return a};
 /* مراقب الوقت: كل 15 ثانية بيقفل أي محاولة وقتها خلص (حتى لو الطالب قفل الصفحة) وبيطبّق وقت قفل الامتحان على المحاولات الشغّالة */
@@ -218,7 +219,7 @@ db.exec("CREATE TABLE IF NOT EXISTS mistakes_done(user_id INTEGER,question_id IN
 const r1=x=>Math.round(x*10)/10,short2=n=>String(n||'').trim().split(/\s+/).slice(0,2).join(' ');
 /* ترتيب الطالب: أفضل محاولة لكل طالب، بدون المديرين والحسابات الموقوفة. اللي مخفي نفسه من لوحة الشرف مايظهرش في القايمة (بس الطالب نفسه بيشوف ترتيبه) */
 function examRank(a){
- const rows=db.prepare("SELECT b.user_id,b.pct,u.name,u.avatar,u.hide_honor FROM (SELECT user_id,MAX(CASE WHEN total>0 THEN score*100.0/total ELSE 0 END) AS pct FROM attempts WHERE exam_id=? AND finished IS NOT NULL GROUP BY user_id) b JOIN users u ON u.id=b.user_id WHERE u.role='student' AND IFNULL(u.banned,0)=0").all(a.exam_id);
+ const rows=db.prepare("SELECT b.user_id,b.pct,u.name,u.avatar,u.hide_honor FROM (SELECT user_id,MAX(CASE WHEN total>0 THEN score*100.0/total ELSE 0 END) AS pct FROM attempts WHERE exam_id=? AND finished IS NOT NULL AND IFNULL(pending,0)=0 GROUP BY user_id) b JOIN users u ON u.id=b.user_id WHERE u.role='student' AND IFNULL(u.banned,0)=0").all(a.exam_id);
  const me=rows.find(x=>x.user_id===a.user_id);if(!me||rows.length<2)return null;
  const pos=1+rows.filter(x=>x.pct>me.pct).length,below=rows.filter(x=>x.pct<me.pct).length,avg=rows.reduce((s,x)=>s+x.pct,0)/rows.length;
  const sorted=rows.slice().sort((x,y)=>y.pct-x.pct),rk=x=>1+rows.filter(z=>z.pct>x.pct).length,fmt=x=>({rank:rk(x),name:short2(x.name),avatar:x.avatar||null,pct:r1(x.pct),me:x.user_id===a.user_id});
@@ -248,7 +249,7 @@ app.post('/api/mistakes/:id/answer',auth,wrap((q,r)=>{const id=+q.params.id,m=mi
 /* تحليلات الامتحان للمدير: ملخص الدرجات وتوزيعها وأصعب الأسئلة وأفضل الطلاب */
 app.get('/api/admin/exams/:id/analytics',auth,admin,wrap((q,r)=>{
  const e=db.prepare('SELECT id,title,pass_pct,minutes FROM exams WHERE id=?').get(q.params.id);if(!e)return r.status(404).json({error:'الامتحان مش موجود'});
- const Q=db.prepare('SELECT id,text,opts,correct FROM questions WHERE exam_id=? ORDER BY pos,id').all(e.id),A=db.prepare('SELECT a.id,a.user_id,a.started,a.finished,a.score,a.total,a.ord,a.answers,a.switches,u.name FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.exam_id=? AND a.finished IS NOT NULL AND a.total>0 AND u.role=\'student\'').all(e.id);
+ const Q=db.prepare('SELECT id,text,opts,correct FROM questions WHERE exam_id=? ORDER BY pos,id').all(e.id),A=db.prepare('SELECT a.id,a.user_id,a.started,a.finished,a.score,a.total,a.ord,a.answers,a.switches,u.name FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.exam_id=? AND a.finished IS NOT NULL AND a.total>0 AND IFNULL(a.pending,0)=0 AND u.role=\'student\'').all(e.id);
  const pct=A.map(a=>a.score*100/a.total).sort((x,y)=>x-y),n=pct.length,sum=pct.reduce((s,x)=>s+x,0),med=n?(n%2?pct[(n-1)/2]:(pct[n/2-1]+pct[n/2])/2):0,hist=Array(10).fill(0);pct.forEach(p=>hist[Math.min(9,Math.floor(p/10))]++);
  const st=Q.map(x=>({id:x.id,text:x.text,opts:JSON.parse(x.opts),correct:x.correct,right:0,wrong:0,skip:0,picks:{}})),by=new Map(st.map(x=>[x.id,x]));
  A.forEach(a=>{let ans={},ord=[];try{ans=JSON.parse(a.answers||'{}');ord=JSON.parse(a.ord||'[]')}catch(e){}
@@ -257,6 +258,27 @@ app.get('/api/admin/exams/:id/analytics',auth,admin,wrap((q,r)=>{
  const best=new Map();A.forEach(a=>{const p=a.score*100/a.total,b=best.get(a.user_id);if(!b||p>b.pct)best.set(a.user_id,{name:short2(a.name),pct:r1(p)})});
  r.json({exam:{id:e.id,title:e.title,pass_pct:e.pass_pct,minutes:e.minutes},attempts:n,students:best.size,avg:n?r1(sum/n):0,median:r1(med),min:n?r1(pct[0]):0,max:n?r1(pct[n-1]):0,passRate:n?Math.round(pct.filter(p=>p>=e.pass_pct).length/n*100):0,
   avgMins:n?r1(A.reduce((s,a)=>s+(a.finished-a.started),0)/n/60000):0,flagged:A.filter(a=>(a.switches||0)>=3).length,hist,questions:questions.slice(0,200),top:[...best.values()].sort((x,y)=>y.pct-x.pct).slice(0,10)})}));
+/* ===== الأسئلة المقالية: الطالب بيكتب إجابته، والمدرّس بيصحّحها ويحط درجة وتعليق، والنتيجة بتتحسب (اختيارات + مقالي) بعد التصحيح ===== */
+[['questions','qtype TEXT'],['attempts','essays TEXT'],['attempts','grades TEXT'],['attempts','pending INTEGER DEFAULT 0'],['attempts','graded_at INTEGER']].forEach(([t,c])=>{try{db.exec('ALTER TABLE '+t+' ADD COLUMN '+c)}catch(e){}});
+function tgPending(aid){if(!TG_TOKEN)return;try{const a=db.prepare('SELECT u.tg_chat,e.title FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.id=?').get(aid);if(!a||!a.tg_chat)return;
+ tgSend(a.tg_chat,'📨 <b>تم استلام إجاباتك في «'+hx(a.title)+'»</b>\nالامتحان فيه أسئلة مقالية هتتصحح، وهتوصلك النتيجة هنا أول ما تخلص.').catch(()=>{})}catch(e){}}
+const essayOf=a=>{const ids=new Set(JSON.parse(a.ord||'[]').map(o=>o.q));return db.prepare("SELECT id,text,points,expl FROM questions WHERE exam_id=? AND qtype='essay' ORDER BY pos,id").all(a.exam_id).filter(x=>ids.has(x.id))};
+app.get('/api/admin/grading',auth,admin,wrap((q,r)=>{
+ r.json(db.prepare("SELECT a.id,a.finished,a.ord,a.grades,a.exam_id,u.name,e.title FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.pending=1 AND a.finished IS NOT NULL ORDER BY a.finished").all().map(a=>{const es=essayOf(a),g=JSON.parse(a.grades||'{}');return {id:a.id,name:a.name,title:a.title,finished:a.finished,essays:es.length,graded:es.filter(x=>g[x.id]&&g[x.id].s!=null).length}}))}));
+app.get('/api/admin/attempts/:id/grading',auth,admin,wrap((q,r)=>{
+ const a=db.prepare('SELECT a.*,u.name,e.title FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.id=?').get(q.params.id);if(!a||!a.finished)return r.status(404).json({error:'المحاولة مش موجودة أو لسه ماتسلّمتش'});
+ const es=JSON.parse(a.essays||'{}'),g=JSON.parse(a.grades||'{}');
+ r.json({id:a.id,name:a.name,title:a.title,finished:a.finished,pending:!!a.pending,score:a.score,total:a.total,items:essayOf(a).map(x=>({id:x.id,text:x.text,max:x.points,model:x.expl||'',answer:es[x.id]||'',score:g[x.id]&&g[x.id].s!=null?g[x.id].s:null,fb:(g[x.id]&&g[x.id].f)||''}))})}));
+app.post('/api/admin/attempts/:id/grade',auth,admin,wrap((q,r)=>{
+ const a=db.prepare('SELECT * FROM attempts WHERE id=?').get(q.params.id);if(!a||!a.finished)return r.status(404).json({error:'المحاولة مش موجودة'});
+ const es=essayOf(a),by=new Map(es.map(x=>[x.id,x])),g=JSON.parse(a.grades||'{}'),inp=q.body.grades||{};
+ for(const k in inp){const x=by.get(+k);if(!x)continue;const v=inp[k]||{};let s=v.s===''||v.s==null?null:Math.round(Number(v.s)*2)/2;if(s!=null&&(!Number.isFinite(s)||s<0||s>x.points))return r.status(400).json({error:'درجة السؤال لازم تكون بين 0 و '+x.points});
+  g[x.id]={s,f:String(v.f||'').trim().slice(0,1000)}}
+ const left=es.filter(x=>!(g[x.id]&&g[x.id].s!=null)).length;db.prepare('UPDATE attempts SET grades=? WHERE id=?').run(JSON.stringify(g),a.id);
+ if(!left){const qs=db.prepare('SELECT id,correct,points,qtype FROM questions WHERE exam_id=?').all(a.exam_id),ans=JSON.parse(a.answers||'{}');let sc=0,tot=0;
+  qs.forEach(x=>{tot+=x.points;if(x.qtype==='essay'){const s=g[x.id]&&g[x.id].s;if(s)sc+=Math.min(x.points,s)}else if(ans[x.id]===x.correct)sc+=x.points});
+  const wasPending=!!a.pending;db.prepare('UPDATE attempts SET score=?,total=?,pending=0,graded_at=? WHERE id=?').run(sc,tot,Date.now(),a.id);if(wasPending)tgResult(a.id)}
+ r.json({ok:1,remaining:left,done:!left})}));
 const codeTries=new Map();
 app.get('/api/exams',wrap((q,r)=>{let uid=0;try{uid=jwt.verify(q.cookies.t,SECRET).id}catch{}
  r.json(db.prepare("SELECT e.id,e.title,e.descr,e.minutes,e.pass_pct,e.tries,e.opens,e.closes,(CASE WHEN e.code IS NOT NULL AND e.code!='' THEN 1 ELSE 0 END) AS has_code,(SELECT COUNT(*) FROM questions WHERE exam_id=e.id) AS qn,(SELECT COUNT(*) FROM attempts WHERE exam_id=e.id AND user_id=?) AS used FROM exams e WHERE "+PUB('e')+" ORDER BY e.id DESC").all(uid))}));
@@ -282,36 +304,41 @@ app.post('/api/exams/:id/start',auth,wrap((q,r)=>{
 app.get('/api/attempts/:id',auth,wrap((q,r)=>{
  const a=getAtt(q.params.id,q.u.id);if(!a)return r.status(404).json({error:'المحاولة مش موجودة'});
  const e=db.prepare('SELECT * FROM exams WHERE id=?').get(a.exam_id),Q={};db.prepare('SELECT * FROM questions WHERE exam_id=?').all(a.exam_id).forEach(x=>Q[x.id]=x);
- const ord=JSON.parse(a.ord).filter(o=>Q[o.q]),ans=JSON.parse(a.answers);
- if(!a.finished)return r.json({state:'active',title:e.title,max_sw:e.max_sw||0,switches:a.switches||0,left:a.deadline-Date.now(),submit_in:Math.max(0,Math.ceil(a.started+(a.deadline-a.started)/2-Date.now())),answers:ans,
-  qs:ord.map(o=>{const x=Q[o.q],op=JSON.parse(x.opts);return{id:x.id,text:x.text,points:x.points,opts:o.o.map(i=>({i,t:op[i]}))}})});
+ const ord=JSON.parse(a.ord).filter(o=>Q[o.q]),ans=JSON.parse(a.answers),es=JSON.parse(a.essays||'{}'),gr=JSON.parse(a.grades||'{}');
+ if(!a.finished)return r.json({state:'active',title:e.title,max_sw:e.max_sw||0,switches:a.switches||0,essays:es,left:a.deadline-Date.now(),submit_in:Math.max(0,Math.ceil(a.started+(a.deadline-a.started)/2-Date.now())),answers:ans,
+  qs:ord.map(o=>{const x=Q[o.q],op=JSON.parse(x.opts);return{id:x.id,text:x.text,points:x.points,type:x.qtype==='essay'?'essay':'mcq',opts:o.o.map(i=>({i,t:op[i]}))}})});
+ if(a.pending)return r.json({state:'done',pending:true,title:e.title,secs:Math.round((a.finished-a.started)/1000),essays:ord.filter(o=>Q[o.q].qtype==='essay').length});
  const pct=a.total?Math.round(a.score/a.total*100):0,res={state:'done',title:e.title,pass:e.pass_pct,score:a.score,total:a.total,pct,passed:pct>=e.pass_pct,cert:pct>=certMin(e),cert_min:certMin(e),secs:Math.round((a.finished-a.started)/1000)};
  res.rank=examRank(a);
- if(e.show_ans)res.detail=ord.map(o=>{const x=Q[o.q];return{text:x.text,opts:JSON.parse(x.opts),correct:x.correct,chosen:ans[x.id]==null?-1:ans[x.id],expl:x.expl||''}});
+ res.essays=ord.filter(o=>Q[o.q].qtype==='essay').map(o=>{const x=Q[o.q],g=gr[x.id]||{};return{text:x.text,answer:es[x.id]||'',score:g.s==null?null:g.s,max:x.points,fb:g.f||'',model:e.show_ans?(x.expl||''):''}});
+ if(e.show_ans)res.detail=ord.filter(o=>Q[o.q].qtype!=='essay').map(o=>{const x=Q[o.q];return{text:x.text,opts:JSON.parse(x.opts),correct:x.correct,chosen:ans[x.id]==null?-1:ans[x.id],expl:x.expl||''}});
  r.json(res)}));
+const cleanEss=(b,a)=>{const ids=new Set(JSON.parse(a.ord).map(o=>o.q)),ok=new Set(db.prepare("SELECT id FROM questions WHERE exam_id=? AND qtype='essay'").all(a.exam_id).map(x=>x.id)),es={};for(const k in(b||{}))if(ids.has(+k)&&ok.has(+k)&&typeof b[k]==='string')es[k]=b[k].slice(0,6000);return es};
 const cleanAns=(b,a)=>{const ids=new Set(JSON.parse(a.ord).map(o=>o.q)),o={};for(const k in(b||{}))if(ids.has(+k)&&Number.isInteger(b[k]))o[k]=b[k];return o};
 app.put('/api/attempts/:id/answers',auth,wrap((q,r)=>{const a=getAtt(q.params.id,q.u.id);if(!a||a.finished)return r.status(400).json({error:'انتهى الوقت'});
- db.prepare('UPDATE attempts SET answers=? WHERE id=?').run(JSON.stringify(cleanAns(q.body.answers,a)),a.id);r.json({ok:1})}));
+ db.prepare('UPDATE attempts SET answers=? WHERE id=?').run(JSON.stringify(cleanAns(q.body.answers,a)),a.id);
+ if(q.body.essays)db.prepare('UPDATE attempts SET essays=? WHERE id=?').run(JSON.stringify(cleanEss(q.body.essays,a)),a.id);r.json({ok:1})}));
 app.post('/api/attempts/:id/submit',auth,wrap((q,r)=>{let a=getAtt(q.params.id,q.u.id);if(!a)return r.status(404).json({error:'المحاولة مش موجودة'});
  if(!a.finished){const wait=a.started+(a.deadline-a.started)/2-Date.now();if(wait>0)return r.status(403).json({error:'مينفعش تسلّم الامتحان قبل ما يعدّي نص الوقت. التسليم هيتاح بعد '+Math.ceil(wait/60000)+' دقيقة.',wait:Math.ceil(wait)});
-  db.prepare('UPDATE attempts SET answers=? WHERE id=?').run(JSON.stringify(cleanAns(q.body.answers,a)),a.id);a=db.prepare('SELECT * FROM attempts WHERE id=?').get(a.id);finalize(a,Date.now())}
+  db.prepare('UPDATE attempts SET answers=? WHERE id=?').run(JSON.stringify(cleanAns(q.body.answers,a)),a.id);
+  if(q.body.essays)db.prepare('UPDATE attempts SET essays=? WHERE id=?').run(JSON.stringify(cleanEss(q.body.essays,a)),a.id);a=db.prepare('SELECT * FROM attempts WHERE id=?').get(a.id);finalize(a,Date.now())}
  db.prepare('UPDATE attempts SET switches=MAX(IFNULL(switches,0),?) WHERE id=?').run(num(q.body.switches,0,0,999),a.id);r.json({ok:1})}));
 /* رقم الشهادة موقّع (HMAC) علشان كود الـ QR ميتخمّنش ولا حد يقدر يألّف شهادة */
 const certSig=id=>crypto.createHmac('sha256',SECRET).update('cert:'+id).digest('hex').slice(0,10).toUpperCase();
 const certNo=id=>'C-'+id+'-'+certSig(id);
 app.get('/api/verify/:no',wrap((q,r)=>{const m=/^C-(\d{1,10})-([0-9A-F]{10})$/.exec(String(q.params.no||''));if(!m)return r.json({valid:false});
  const a=Buffer.from(certSig(m[1])),b=Buffer.from(m[2]);if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return r.json({valid:false});
- const t=db.prepare('SELECT a.finished,a.score,a.total,u.name,e.title,e.pass_pct,e.cert_pct FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.id=?').get(m[1]);
- if(!t||!t.finished||!t.total)return r.json({valid:false});const pct=Math.round(t.score/t.total*100);if(pct<certMin(t))return r.json({valid:false});
+ const t=db.prepare('SELECT a.finished,a.pending,a.score,a.total,u.name,e.title,e.pass_pct,e.cert_pct FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.id=?').get(m[1]);
+ if(!t||!t.finished||!t.total||t.pending)return r.json({valid:false});const pct=Math.round(t.score/t.total*100);if(pct<certMin(t))return r.json({valid:false});
  r.json({valid:true,name:t.name,title:t.title,pct,date:t.finished,site:S.name})}));
 app.get('/api/attempts/:id/cert',auth,wrap((q,r)=>{const a=db.prepare('SELECT * FROM attempts WHERE id=? AND user_id=?').get(q.params.id,q.u.id);
- if(!a||!a.finished||!a.total)return r.status(400).json({error:'مفيش شهادة لمحاولة غير مكتملة'});
+ if(!a||!a.finished||!a.total)return r.status(400).json({error:'مفيش شهادة لمحاولة غير مكتملة'});if(a.pending)return r.status(400).json({error:'الشهادة بتتاح بعد ما المدرّس يصحّح الأسئلة المقالية'});
  const e=db.prepare('SELECT title,pass_pct,cert_pct FROM exams WHERE id=?').get(a.exam_id),pct=Math.round(a.score/a.total*100);
  if(!e||pct<certMin(e))return r.status(400).json({error:'الشهادة متاحة لمن يحصل على '+(e?certMin(e):100)+'% أو أكتر في الامتحان'});
  r.json({name:q.u.name,title:e.title,pct,date:a.finished,site:S.name,no:certNo(a.id)})}));
 app.get('/api/my-attempts',auth,wrap((q,r)=>{
  db.prepare('SELECT * FROM attempts WHERE user_id=? AND finished IS NULL AND deadline<?').all(q.u.id,Date.now()).forEach(a=>finalize(a,a.deadline));
- r.json(db.prepare('SELECT a.id,a.started,a.finished,a.score,a.total,e.title,e.pass_pct FROM attempts a JOIN exams e ON e.id=a.exam_id WHERE a.user_id=? ORDER BY a.id DESC').all(q.u.id))}));
+ r.json(db.prepare('SELECT a.id,a.started,a.finished,a.score,a.total,a.pending,e.title,e.pass_pct FROM attempts a JOIN exams e ON e.id=a.exam_id WHERE a.user_id=? ORDER BY a.id DESC').all(q.u.id))}));
 
 /* ===== المدير ===== */
 const ts=v=>{v=Math.round(+v);return Number.isFinite(v)&&v>0?v:null};
@@ -327,13 +354,16 @@ app.get('/api/admin/exams/:id',auth,admin,wrap((q,r)=>{const e=db.prepare('SELEC
  const qs=db.prepare('SELECT * FROM questions WHERE exam_id=? ORDER BY pos,id').all(e.id).map(x=>({...x,opts:JSON.parse(x.opts),st:{n:0,ok:0,sk:0}}));
  db.prepare('SELECT answers FROM attempts WHERE exam_id=? AND finished IS NOT NULL').all(e.id).forEach(a=>{let an={};try{an=JSON.parse(a.answers||'{}')}catch{}qs.forEach(x=>{x.st.n++;const v=an[x.id];if(v==null)x.st.sk++;else if(v===x.correct)x.st.ok++})});
  r.json({exam:e,qs,
- attempts:db.prepare('SELECT a.id,u.name,u.email,a.started,a.finished,a.score,a.total,a.switches FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.exam_id=? ORDER BY a.id DESC').all(e.id)})}));
+ attempts:db.prepare('SELECT a.id,u.name,u.email,a.started,a.finished,a.score,a.total,a.switches,a.pending FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.exam_id=? ORDER BY a.id DESC').all(e.id)})}));
 app.post('/api/admin/exams/:id/questions',auth,admin,wrap((q,r)=>{
+ if(q.body.qtype==='essay'){const t=str(q.body.text,1500);if(!t)return r.status(400).json({error:'اكتب نص السؤال'});
+  db.prepare('INSERT INTO questions(exam_id,text,opts,correct,points,pos,expl,qtype) VALUES(?,?,?,?,?,?,?,?)').run(q.params.id,t,'[]',-1,num(q.body.points,5,1,100),Date.now(),str(q.body.expl,2000)||null,'essay');return r.json({ok:1})}
  const t=str(q.body.text,500),o=(Array.isArray(q.body.opts)?q.body.opts:[]).map(x=>str(x,200)).filter(Boolean),c=num(q.body.correct,-1,-1,9);
  if(!t||o.length<2||o.length>6||c<0||c>=o.length)return r.status(400).json({error:'اكتب السؤال وخيارين على الأقل وحدد الإجابة الصح'});
  db.prepare('INSERT INTO questions(exam_id,text,opts,correct,points,pos,expl) VALUES(?,?,?,?,?,?,?)').run(q.params.id,t,JSON.stringify(o),c,num(q.body.points,1,1,100),Date.now(),str(q.body.expl,600)||null);r.json({ok:1})}));
 /* تعديل سؤال موجود (النص / الخيارات / الإجابة / الدرجة / الشرح) */
 app.put('/api/admin/questions/:id',auth,admin,wrap((q,r)=>{const x=db.prepare('SELECT * FROM questions WHERE id=?').get(q.params.id);if(!x)return r.status(404).json({error:'السؤال مش موجود'});
+   if(x.qtype==='essay'){const t=str(q.body.text,1500);if(!t)return r.status(400).json({error:'اكتب نص السؤال'});db.prepare('UPDATE questions SET text=?,points=?,expl=? WHERE id=?').run(t,num(q.body.points,x.points,1,100),str(q.body.expl,2000)||null,x.id);return r.json({ok:1})}
  const t=str(q.body.text,500),o=(Array.isArray(q.body.opts)?q.body.opts:[]).map(v=>str(v,200)).filter(Boolean),c=num(q.body.correct,-1,-1,9);
  if(!t||o.length<2||o.length>6||c<0||c>=o.length)return r.status(400).json({error:'اكتب السؤال وخيارين على الأقل وحدد الإجابة الصح'});
  const changed=JSON.stringify(o)!==x.opts||c!==x.correct;
@@ -345,8 +375,8 @@ app.post('/api/admin/exams/:id/import',auth,admin,wrap((q,r)=>{let ok=0,bad=0;co
   if(!p[0]||o.length<2||o.length>6||!(c>=1&&c<=o.length)){bad++;return}ins.run(q.params.id,str(p[0],500),JSON.stringify(o.map(x=>str(x,200))),c-1,1,Date.now()+ok);ok++});r.json({ok,bad})}));
 app.get('/api/admin/exams/:id/export.csv',auth,admin,wrap((q,r)=>{
  const cell=v=>{v=String(v==null?'':v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
- const rows=db.prepare('SELECT u.name,u.email,a.started,a.score,a.total,a.switches,a.finished FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.exam_id=? ORDER BY a.id').all(q.params.id);
- r.type('text/csv; charset=utf-8').set('Content-Disposition','attachment; filename="results.csv"').send('\ufeff'+['الاسم,الإيميل,التاريخ,الدرجة,من,النسبة,مرات ترك الصفحة'].concat(rows.map(x=>[x.name,x.email,new Date(x.started).toLocaleString('ar-EG'),x.finished?x.score:'لم يسلّم',x.total,x.finished&&x.total?Math.round(x.score/x.total*100)+'%':'',x.switches].map(cell).join(','))).join('\n'))}));
+ const rows=db.prepare('SELECT u.name,u.email,a.started,a.score,a.total,a.switches,a.finished,a.pending FROM attempts a JOIN users u ON u.id=a.user_id WHERE a.exam_id=? ORDER BY a.id').all(q.params.id);
+ r.type('text/csv; charset=utf-8').set('Content-Disposition','attachment; filename="results.csv"').send('\ufeff'+['الاسم,الإيميل,التاريخ,الدرجة,من,النسبة,مرات ترك الصفحة'].concat(rows.map(x=>[x.name,x.email,new Date(x.started).toLocaleString('ar-EG'),x.pending?'قيد التصحيح':x.finished?x.score:'لم يسلّم',x.total,x.finished&&x.total&&!x.pending?Math.round(x.score/x.total*100)+'%':'',x.switches].map(cell).join(','))).join('\n'))}));
 
 /* ===== المكتبة: أقسام ومواد + ملفات PDF + امتحانات ===== */
 db.exec(`CREATE TABLE IF NOT EXISTS folders(id INTEGER PRIMARY KEY,parent INTEGER DEFAULT 0,title TEXT,pos INTEGER);
@@ -478,7 +508,7 @@ app.get('/api/admin/stats',auth,admin,wrap((q,r)=>{
  const n=Date.now(),day=864e5;
  const users={total:cnt('SELECT COUNT(*) c FROM users'),admins:cnt("SELECT COUNT(*) c FROM users WHERE role='admin'"),banned:cnt('SELECT COUNT(*) c FROM users WHERE banned=1'),online:cnt('SELECT COUNT(*) c FROM users WHERE last_seen>?',n-300000),week:cnt('SELECT COUNT(*) c FROM users WHERE created>?',n-7*day)};
  users.students=users.total-users.admins;
- const rows=db.prepare('SELECT a.score,a.total,a.finished,e.pass_pct FROM attempts a JOIN exams e ON e.id=a.exam_id').all();
+ const rows=db.prepare('SELECT a.score,a.total,a.finished,e.pass_pct FROM attempts a JOIN exams e ON e.id=a.exam_id WHERE IFNULL(a.pending,0)=0').all();
  let fin=0,pass=0,sum=0;rows.forEach(x=>{if(x.finished&&x.total){fin++;const p=x.score/x.total*100;sum+=p;if(p>=x.pass_pct)pass++}});
  const attempts={total:rows.length,finished:fin,active:rows.filter(x=>!x.finished).length,passRate:fin?Math.round(pass/fin*100):0,avg:fin?Math.round(sum/fin):0};
  const exams={total:cnt('SELECT COUNT(*) c FROM exams'),published:cnt('SELECT COUNT(*) c FROM exams e WHERE '+PUB('e')),questions:cnt('SELECT COUNT(*) c FROM questions')};
@@ -490,7 +520,7 @@ app.get('/api/admin/stats',auth,admin,wrap((q,r)=>{
   recentUsers:db.prepare('SELECT id,name,email,created,last_seen FROM users ORDER BY id DESC LIMIT 8').all(),
   recentAttempts:db.prepare('SELECT u.name,e.title,a.score,a.total,a.finished FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id ORDER BY a.id DESC LIMIT 8').all()})}));
 app.get('/api/admin/users',auth,admin,wrap((q,r)=>{const s='%'+str(q.query.q,60).replace(/[%_]/g,'')+'%';
- r.json(db.prepare("SELECT u.id,u.name,u.email,u.role,u.created,u.last_seen,u.banned,u.avatar,(SELECT COUNT(*) FROM attempts WHERE user_id=u.id) AS att,(SELECT ROUND(AVG(a.score*100.0/a.total)) FROM attempts a WHERE a.user_id=u.id AND a.finished IS NOT NULL AND a.total>0) AS avg FROM users u WHERE u.name LIKE ? OR u.email LIKE ? ORDER BY u.id DESC LIMIT 3000").all(s,s))}));
+ r.json(db.prepare("SELECT u.id,u.name,u.email,u.role,u.created,u.last_seen,u.banned,u.avatar,(SELECT COUNT(*) FROM attempts WHERE user_id=u.id) AS att,(SELECT ROUND(AVG(a.score*100.0/a.total)) FROM attempts a WHERE a.user_id=u.id AND a.finished IS NOT NULL AND a.total>0 AND IFNULL(a.pending,0)=0) AS avg FROM users u WHERE u.name LIKE ? OR u.email LIKE ? ORDER BY u.id DESC LIMIT 3000").all(s,s))}));
 app.get('/api/admin/users.csv',auth,admin,wrap((q,r)=>{const d=t=>t?new Date(t).toLocaleString('ar-EG'):'';
  const rows=db.prepare('SELECT name,email,role,created,last_seen,banned FROM users ORDER BY id').all();
  r.type('text/csv; charset=utf-8').set('Content-Disposition','attachment; filename="users.csv"').send('\ufeff'+['الاسم,الإيميل,الصلاحية,تاريخ التسجيل,آخر ظهور,موقوف'].concat(rows.map(x=>[x.name,x.email,x.role==='admin'?'مدير':'طالب',d(x.created),d(x.last_seen),x.banned?'نعم':''].map(csvCell).join(','))).join('\n'))}));
@@ -508,7 +538,7 @@ app.delete('/api/admin/users/:id/avatar',auth,admin,wrap((q,r)=>{const u=db.prep
 app.delete('/api/admin/users/:id',auth,admin,wrap((q,r)=>{const id=+q.params.id,u=db.prepare('SELECT * FROM users WHERE id=?').get(id);if(!u)return r.status(404).json({error:'المستخدم مش موجود'});
  if(id===q.u.id||u.email===ADMIN)return r.status(400).json({error:'مينفعش تحذف الحساب ده'});rmAvatar(u);
  db.prepare('DELETE FROM attempts WHERE user_id=?').run(id);db.prepare('DELETE FROM users WHERE id=?').run(id);r.json({ok:1})}));
-app.get('/api/admin/attempts',auth,admin,wrap((q,r)=>r.json(db.prepare('SELECT a.id,u.name,u.email,e.title,a.started,a.finished,a.score,a.total,a.switches FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id ORDER BY a.id DESC LIMIT 500').all())));
+app.get('/api/admin/attempts',auth,admin,wrap((q,r)=>r.json(db.prepare('SELECT a.id,u.name,u.email,e.title,a.started,a.finished,a.score,a.total,a.switches,a.pending FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id ORDER BY a.id DESC LIMIT 500').all())));
 app.delete('/api/admin/attempts/:id',auth,admin,wrap((q,r)=>{db.prepare('DELETE FROM attempts WHERE id=?').run(q.params.id);r.json({ok:1})}));
 app.put('/api/admin/settings',auth,admin,wrap((q,r)=>{S.name=str(q.body.name,60)||'منصة الامتحانات';S.announce=str(q.body.announce,300);S.reg=q.body.reg?1:0;S.maint=q.body.maint?1:0;saveS();r.json({ok:1})}));
 app.get('/api/admin/backup',auth,admin,wrap((q,r)=>{const f=path.join(DATA,'backup-'+Date.now()+'.db');db.exec("VACUUM INTO '"+f.replace(/'/g,"''")+"'");
