@@ -260,8 +260,9 @@ app.get('/api/admin/exams/:id/analytics',auth,admin,wrap((q,r)=>{
   avgMins:n?r1(A.reduce((s,a)=>s+(a.finished-a.started),0)/n/60000):0,flagged:A.filter(a=>(a.switches||0)>=3).length,hist,questions:questions.slice(0,200),top:[...best.values()].sort((x,y)=>y.pct-x.pct).slice(0,10)})}));
 /* ===== الأسئلة المقالية: الطالب بيكتب إجابته، والمدرّس بيصحّحها ويحط درجة وتعليق، والنتيجة بتتحسب (اختيارات + مقالي) بعد التصحيح ===== */
 [['questions','qtype TEXT'],['attempts','essays TEXT'],['attempts','grades TEXT'],['attempts','pending INTEGER DEFAULT 0'],['attempts','graded_at INTEGER']].forEach(([t,c])=>{try{db.exec('ALTER TABLE '+t+' ADD COLUMN '+c)}catch(e){}});
-function tgPending(aid){if(!TG_TOKEN)return;try{const a=db.prepare('SELECT u.tg_chat,e.title FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.id=?').get(aid);if(!a||!a.tg_chat)return;
- tgSend(a.tg_chat,'📨 <b>تم استلام إجاباتك في «'+hx(a.title)+'»</b>\nالامتحان فيه أسئلة مقالية هتتصحح، وهتوصلك النتيجة هنا أول ما تخلص.').catch(()=>{})}catch(e){}}
+function tgPending(aid){if(!TG_TOKEN)return;try{const a=db.prepare('SELECT a.score,a.total,a.ord,a.exam_id,u.tg_chat,e.title FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.id=?').get(aid);if(!a||!a.tg_chat)return;
+ const emx=essayOf(a).reduce((s,x)=>s+x.points,0);
+ tgSend(a.tg_chat,'📨 <b>تم استلام إجاباتك في «'+hx(a.title)+'»</b>\n✅ درجتك في الأسئلة الاختيارية: <b>'+a.score+' من '+a.total+'</b>\n⏳ درجة الأسئلة المقالية ('+emx+' درجة) قيد المراجعة، وهتوصلك الدرجة الكلية هنا بعد التصحيح.').catch(()=>{})}catch(e){}}
 const essayOf=a=>{const ids=new Set(JSON.parse(a.ord||'[]').map(o=>o.q));return db.prepare("SELECT id,text,points,expl FROM questions WHERE exam_id=? AND qtype='essay' ORDER BY pos,id").all(a.exam_id).filter(x=>ids.has(x.id))};
 app.get('/api/admin/grading',auth,admin,wrap((q,r)=>{
  r.json(db.prepare("SELECT a.id,a.finished,a.ord,a.grades,a.exam_id,u.name,e.title FROM attempts a JOIN users u ON u.id=a.user_id JOIN exams e ON e.id=a.exam_id WHERE a.pending=1 AND a.finished IS NOT NULL ORDER BY a.finished").all().map(a=>{const es=essayOf(a),g=JSON.parse(a.grades||'{}');return {id:a.id,name:a.name,title:a.title,finished:a.finished,essays:es.length,graded:es.filter(x=>g[x.id]&&g[x.id].s!=null).length}}))}));
@@ -307,10 +308,11 @@ app.get('/api/attempts/:id',auth,wrap((q,r)=>{
  const ord=JSON.parse(a.ord).filter(o=>Q[o.q]),ans=JSON.parse(a.answers),es=JSON.parse(a.essays||'{}'),gr=JSON.parse(a.grades||'{}');
  if(!a.finished)return r.json({state:'active',title:e.title,max_sw:e.max_sw||0,switches:a.switches||0,essays:es,left:a.deadline-Date.now(),submit_in:Math.max(0,Math.ceil(a.started+(a.deadline-a.started)/2-Date.now())),answers:ans,
   qs:ord.map(o=>{const x=Q[o.q],op=JSON.parse(x.opts);return{id:x.id,text:x.text,points:x.points,type:x.qtype==='essay'?'essay':'mcq',opts:o.o.map(i=>({i,t:op[i]}))}})});
- if(a.pending)return r.json({state:'done',pending:true,title:e.title,secs:Math.round((a.finished-a.started)/1000),essays:ord.filter(o=>Q[o.q].qtype==='essay').length});
  const pct=a.total?Math.round(a.score/a.total*100):0,res={state:'done',title:e.title,pass:e.pass_pct,score:a.score,total:a.total,pct,passed:pct>=e.pass_pct,cert:pct>=certMin(e),cert_min:certMin(e),secs:Math.round((a.finished-a.started)/1000)};
- res.rank=examRank(a);
- res.essays=ord.filter(o=>Q[o.q].qtype==='essay').map(o=>{const x=Q[o.q],g=gr[x.id]||{};return{text:x.text,answer:es[x.id]||'',score:g.s==null?null:g.s,max:x.points,fb:g.f||'',model:e.show_ans?(x.expl||''):''}});
+ const eo=ord.filter(o=>Q[o.q].qtype==='essay'),emx=eo.reduce((s,o)=>s+Q[o.q].points,0);
+ if(a.pending){res.pending=true;res.essay_count=eo.length;res.essay_max=emx;res.mcq_max=a.total-emx;delete res.pct;res.passed=false;res.cert=false}
+ res.rank=a.pending?null:examRank(a);
+ res.essays=eo.map(o=>{const x=Q[o.q],g=gr[x.id]||{};return{text:x.text,answer:es[x.id]||'',score:g.s==null?null:g.s,max:x.points,fb:g.f||'',model:e.show_ans&&!a.pending?(x.expl||''):''}});
  if(e.show_ans)res.detail=ord.filter(o=>Q[o.q].qtype!=='essay').map(o=>{const x=Q[o.q];return{text:x.text,opts:JSON.parse(x.opts),correct:x.correct,chosen:ans[x.id]==null?-1:ans[x.id],expl:x.expl||''}});
  r.json(res)}));
 const cleanEss=(b,a)=>{const ids=new Set(JSON.parse(a.ord).map(o=>o.q)),ok=new Set(db.prepare("SELECT id FROM questions WHERE exam_id=? AND qtype='essay'").all(a.exam_id).map(x=>x.id)),es={};for(const k in(b||{}))if(ids.has(+k)&&ok.has(+k)&&typeof b[k]==='string')es[k]=b[k].slice(0,6000);return es};
