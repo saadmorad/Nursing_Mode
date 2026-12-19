@@ -9,7 +9,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,email
 CREATE TABLE IF NOT EXISTS exams(id INTEGER PRIMARY KEY,title TEXT,descr TEXT,minutes INTEGER,pass_pct INTEGER DEFAULT 50,tries INTEGER DEFAULT 1,show_ans INTEGER DEFAULT 1,published INTEGER DEFAULT 0,created INTEGER);
 CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY,exam_id INTEGER,text TEXT,opts TEXT,correct INTEGER,points INTEGER DEFAULT 1,pos INTEGER);
 CREATE TABLE IF NOT EXISTS attempts(id INTEGER PRIMARY KEY,exam_id INTEGER,user_id INTEGER,started INTEGER,deadline INTEGER,finished INTEGER,score REAL,total REAL,ord TEXT,answers TEXT DEFAULT '{}',switches INTEGER DEFAULT 0);`);
-['created INTEGER','last_seen INTEGER','banned INTEGER DEFAULT 0','avatar TEXT','hide_honor INTEGER DEFAULT 0','tg_chat TEXT'].forEach(c=>{try{db.exec('ALTER TABLE users ADD COLUMN '+c)}catch{}});
+['created INTEGER','last_seen INTEGER','banned INTEGER DEFAULT 0','avatar TEXT','hide_honor INTEGER DEFAULT 0','tg_chat TEXT','honor_set INTEGER'].forEach(c=>{try{db.exec('ALTER TABLE users ADD COLUMN '+c)}catch{}});
 try{db.exec('ALTER TABLE questions ADD COLUMN expl TEXT')}catch{}
 db.exec('CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)');
 const S={name:'Nursing Mode',announce:'',reg:1,maint:0};
@@ -45,7 +45,9 @@ app.post('/api/register',strict,wrap((q,r)=>{
  if(!name||!/^\S+@\S+\.\S+$/.test(email)||pw.length<6)return r.status(400).json({error:'راجع البيانات (كلمة السر 6 أحرف على الأقل)'});
  if(!S.reg&&email!==ADMIN)return r.status(403).json({error:'التسجيل مقفول حاليًا'});
  try{const role=email===ADMIN?'admin':'student',id=db.prepare('INSERT INTO users(name,email,pass,role,created) VALUES(?,?,?,?,?)').run(name,email,bcrypt.hashSync(pw,10),role,Date.now()).lastInsertRowid;
-  let av=null;try{if(q.body.photo)av=saveAvatar(id,q.body.photo)}catch{}sign(r,{id});r.json({user:{name,role,avatar:av,honor:true}})}catch{r.status(400).json({error:'الإيميل ده مسجّل قبل كده'})}}));
+  let av=null;try{if(q.body.photo)av=saveAvatar(id,q.body.photo)}catch{}
+  const hon=!(q.body.honor===false||q.body.honor==='false');try{db.prepare('UPDATE users SET hide_honor=?,honor_set=1 WHERE id=?').run(hon?0:1,id)}catch{}
+  sign(r,{id});r.json({user:{name,role,avatar:av,honor:hon,honor_set:true}})}catch{r.status(400).json({error:'الإيميل ده مسجّل قبل كده'})}}));
 app.post('/api/login',strict,wrap((q,r)=>{
  const u=db.prepare('SELECT * FROM users WHERE email=?').get(str(q.body.email,100).toLowerCase());
  if(!u||!bcrypt.compareSync(String(q.body.password||''),u.pass))return r.status(400).json({error:'الإيميل أو كلمة السر غلط'});
@@ -53,11 +55,11 @@ app.post('/api/login',strict,wrap((q,r)=>{
  if(u.email===ADMIN&&u.role!=='admin'){db.prepare("UPDATE users SET role='admin' WHERE id=?").run(u.id);u.role='admin'}
  sign(r,u);r.json({user:{name:u.name,role:u.role}})}));
 app.post('/api/logout',(q,r)=>{r.clearCookie('t');r.json({ok:1})});
-app.get('/api/me',(q,r)=>{try{const t=jwt.verify(q.cookies.t,SECRET),u=db.prepare('SELECT id,name,role,banned,last_seen,avatar,hide_honor FROM users WHERE id=?').get(t.id);if(u&&!u.banned){touch(u);r.json({user:{name:u.name,role:u.role,avatar:u.avatar||null,honor:!u.hide_honor}})}else r.json({user:null})}catch{r.json({user:null})}});
+app.get('/api/me',(q,r)=>{try{const t=jwt.verify(q.cookies.t,SECRET),u=db.prepare('SELECT id,name,role,banned,last_seen,avatar,hide_honor,honor_set FROM users WHERE id=?').get(t.id);if(u&&!u.banned){touch(u);r.json({user:{name:u.name,role:u.role,avatar:u.avatar||null,honor:!u.hide_honor,honor_set:!!u.honor_set}})}else r.json({user:null})}catch{r.json({user:null})}});
 const avLimit=rateLimit({windowMs:10*60000,max:60,message:{error:'محاولات كتير، استنى شوية'}});
 app.post('/api/me/avatar',auth,avLimit,wrap((q,r)=>{let a=null;try{a=saveAvatar(q.u.id,q.body.photo)}catch(e){console.log('[avatar] save failed:',e.message);return r.status(500).json({error:'السيرفر مقدرش يحفظ الصورة، جرّب بعد شوية'})}if(!a)return r.status(400).json({error:'الصورة مش مقبولة، جرّب صورة تانية'});r.json({avatar:a})}));
 app.delete('/api/me/avatar',auth,wrap((q,r)=>{rmAvatar(db.prepare('SELECT avatar FROM users WHERE id=?').get(q.u.id));db.prepare('UPDATE users SET avatar=NULL WHERE id=?').run(q.u.id);r.json({ok:1})}));
-app.post('/api/me/honor',auth,wrap((q,r)=>{db.prepare('UPDATE users SET hide_honor=? WHERE id=?').run(q.body.show?0:1,q.u.id);r.json({ok:1})}));
+app.post('/api/me/honor',auth,wrap((q,r)=>{db.prepare('UPDATE users SET hide_honor=?,honor_set=1 WHERE id=?').run(q.body.show?0:1,q.u.id);r.json({ok:1})}));
 app.get('/api/avatar/:f',(q,r)=>{const m=/^([0-9a-f]{24})\.jpg$/.exec(q.params.f);if(!m)return r.sendStatus(404);r.sendFile(m[1]+'.jpg',{root:AV,dotfiles:'allow',maxAge:'365d',immutable:true},e=>{if(e&&!r.headersSent)r.sendStatus(404)})});
 /* لوحة الشرف: أعلى 10 طلاب بمتوسط أفضل درجة في كل امتحان (الأعلى متوسط، وعند التعادل الأكتر امتحانات ثم الأسرع). الطالب يقدر يخفي نفسه من حسابه */
 app.get('/api/honor',wrap((q,r)=>{const rows=db.prepare(`SELECT u.id,u.name,u.avatar,COUNT(*) AS n,ROUND(AVG(b.pct),1) AS avg,SUM(b.secs) AS secs FROM (SELECT a.user_id,a.exam_id,MAX(CASE WHEN a.total>0 THEN a.score*100.0/a.total ELSE 0 END) AS pct,MIN(a.finished-a.started) AS secs FROM attempts a WHERE a.finished IS NOT NULL AND IFNULL(a.pending,0)=0 GROUP BY a.user_id,a.exam_id) b JOIN users u ON u.id=b.user_id WHERE u.role='student' AND IFNULL(u.banned,0)=0 AND IFNULL(u.hide_honor,0)=0 GROUP BY u.id HAVING AVG(b.pct)>0 ORDER BY avg DESC,n DESC,secs ASC LIMIT 10`).all();

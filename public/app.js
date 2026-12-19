@@ -87,7 +87,7 @@ const tgWarn=m=>`<div class="warn" id="tgCard">⚠️ <b>إشعارات تليج
 const tgCard=t=>!t?(adm()?tgWarn("مقدرتش أجيب حالة البوت من السيرفر. غالبًا ملف server.js الجديد مش منشور أو السيرفر محتاج إعادة تشغيل."):""):!t.enabled?(t.diag?tgWarn(t.diag.error||"البوت لسه بيتجهّز، حدّث الصفحة بعد دقيقة."):""):`<div class="card" id="tgCard"><h3 style="margin-top:0">🔔 إشعارات تليجرام</h3>`+(t.linked?`<p>✅ حسابك مربوط. هتوصلك رسالة على تليجرام لما ينزل امتحان جديد، وأول ما تخلّص امتحان بنتيجتك.</p><button class="btn r" data-a="tgoff">فصل الربط</button>`:`<p class="mut">اربط حسابك علشان تستلم إشعارات الامتحانات الجديدة ونتايجك على تليجرام.</p><button class="btn" data-a="tgon">🔗 اربط حساب تليجرام</button>`)+`</div>`;
 function tgWatch(n=0){setTimeout(async()=>{if(location.hash!=="#/profile"||n>60)return;try{const t=await api("/api/me/telegram");if(t.linked){route();return}}catch(e){}tgWatch(n+1)},3000)}
 function profAv(){return `<div class="card"><h3 style="margin-top:0">📷 صورتي الشخصية</h3><div class="row" style="align-items:center;justify-content:flex-start;gap:16px">${avt(me.name,me.avatar,96)}<div><input type="file" id="pfPhoto" accept="image/*" hidden><button class="btn" data-a="pickphoto">${me.avatar?"تغيير الصورة":"رفع صورة"}</button> ${me.avatar?'<button class="btn r" data-a="delphoto">حذف</button>':""}<p class="mut" style="font-size:13px;margin:8px 0 0">الصورة بتتصغّر وتتقصّ مربعة تلقائيًا.</p></div></div>`
- +(adm()?"":`<hr><label class="l"><input type="checkbox" id="honorT" style="width:auto" ${me.honor!==false?"checked":""}> 🏆 أظهر اسمي وصورتي في لوحة الشرف لو كنت من الأوائل</label>`)+`</div>`}
+ +(adm()?"":`<hr><label class="l"><input type="checkbox" id="honorT" style="width:auto" ${me.honor!==false?"checked":""}> 🏆 أظهر اسمي وصورتي في لوحة الشرف لو كنت من الأوائل</label><small class="mut">لو شيلت العلامة اسمك وصورتك مش هيظهروا لحد، وبتقدر ترجّعها في أي وقت.</small>`)+`</div>`}
 /* ===== مساعد المحاضرة (ذكاء اصطناعي): ملخص، خريطة ذهنية، أسئلة، وسؤال وجواب على ملف PDF ===== */
 let AI=null;
 const AINM={summary:"الملخص",mindmap:"الخريطة الذهنية",quiz:"الأسئلة"};
@@ -190,9 +190,10 @@ V.lib=async id=>{const {d,html}=await libData(id),t=d.path[d.path.length-1];if(!
  return `<div class="crumb"><a href="#/">الرئيسية</a>`+d.path.map(x=>`<span>${ico("chev",14)}</span><a href="#/lib/${x.id}">${esc(x.title)}</a>`).join("")+`</div><h2 style="margin-top:6px">${esc(t.title)}</h2>`+html};
 const examCard=e=>`<div class="card xc"><div class="xh"><span class="tb" style="--c:#2f4bd8">${ico("exam",24)}</span><h3>${esc(e.title)}</h3></div>${e.descr?`<p class="mut">${esc(e.descr)}</p>`:""}<div class="xm"><span>${ico("clock",16)} ${e.minutes} دقيقة</span><span>${ico("qa",16)} ${e.qn} سؤال</span><span>${ico("check",16)} النجاح ${e.pass_pct}%</span></div><a class="btn fp" href="#/exam/${e.id}"><span>التفاصيل والبدء</span></a></div>`;
 const shead=(t,h)=>`<div class="sh"><h2>${t}</h2>${h?`<a href="${h}">عرض الكل ${ico("chev",16)}</a>`:""}</div>`;
+const HONORASK=`<div class="card" id="honorAsk"><b>🏆 لوحة الشرف</b><p class="mut" style="margin:6px 0 12px">تحب اسمك وصورتك يظهروا في لوحة الشرف لو كنت من الأوائل؟ تقدر تغيّر رأيك في أي وقت من حسابي.</p><div class="row" style="justify-content:flex-start"><button class="btn g" data-a="honoryes">أيوه، أظهرني</button><button class="btn o" data-a="honorno">لا، أخفيني</button></div></div>`;
 V.home=async()=>{const lib=await libData(0),hon=await api("/api/honor").catch(()=>[]),nm=me?esc(me.name.trim().split(/\s+/).slice(0,2).join(" ")):"";let nudge="";try{nudge=me&&!me.avatar&&!adm()&&!localStorage.getItem("noAvNudge")?`<div class="note" id="avNudge">📷 ضيف صورتك علشان تظهر في حسابك ولوحة الشرف: <a href="#/profile">حسابي</a> <button class="btn o sm" data-a="hidenudge" aria-label="إخفاء">✕</button></div>`:""}catch(e){}
  return `<section class="hh"><div class="hh-u">${me?`<a href="#/profile" class="hh-av" aria-label="حسابي">${avt(me.name,me.avatar,60)}</a>`:""}<div><h1>${me?"أهلاً "+nm+" 👋":"أهلاً بيك 👋"}</h1><p>اختار القسم الدراسي</p></div></div><form data-f="search" class="sb2">${ico("search",20)}<input name="q" placeholder="ابحث عن ملف أو محاضرة أو امتحان…" required minlength="2"><button class="btn">بحث</button></form></section>`
- +nudge+honorHtml(hon)+shead("الأقسام الدراسية")+lib.html.replace(/<h3[^>]*>الملفات والمحتوى<\/h3>/,"")};
+ +(me&&!adm()&&me.honor_set===false?HONORASK:"")+nudge+honorHtml(hon)+shead("الأقسام الدراسية")+lib.html.replace(/<h3[^>]*>الملفات والمحتوى<\/h3>/,"")};
 const FKINDS=[["all","الكل"],["pdf","PDF"],["audio","صوت"],["video","فيديو"],["image","صور"],["pptx","عروض"]];
 V.files=async(type,q)=>{type=FKINDS.some(k=>k[0]===type)?type:"all";q=(q||"").trim();
  const d=await api("/api/files?limit=30"+(type!=="all"?"&type="+type:"")+(q?"&q="+encodeURIComponent(q):"")),tot=Object.values(d.counts||{}).reduce((a,b)=>a+b,0);
@@ -508,6 +509,7 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
   else if(a==="mspick"){if(MS&&!MS.res){const m=MS.items[MS.i],k=+b.dataset.k;MS.sel=k;try{MS.res=await send("POST","/api/mistakes/"+m.id+"/answer",{choice:k})}catch(e){alert(e.message);MS.sel=null;return}if(MS.res.ok)MS.ok++;msShow()}}
   else if(a==="msnext"){MS.i++;MS.sel=null;MS.res=null;msShow()}
   else if(a==="msend"){route()}
+  else if(a==="honoryes"||a==="honorno"){const show=a==="honoryes";await send("POST","/api/me/honor",{show});me.honor=show;me.honor_set=true;route()}
   else if(a==="qpdf"){await qbPdf(+id||0,b.dataset.ans==="1",b)}
   else if(a==="mvi"){const el=b.closest(".fr"),d=+b.dataset.d;let s=el;do{s=d<0?s.previousElementSibling:s.nextElementSibling}while(s&&s.dataset.t!==el.dataset.t);if(!s)return;b.disabled=true;try{await send("POST","/api/admin/items/"+id+"/move",{dir:d});d<0?s.before(el):s.after(el);el.scrollIntoView({block:"nearest"})}finally{b.disabled=false}}
   else if(a==="savenext"){exSave();if(TK.i<TK.qs.length-1){TK.i++;drawQ()}}
@@ -551,7 +553,7 @@ document.addEventListener("click",async e=>{const b=e.target.closest("[data-a]")
  }catch(err){alert(err.message)}});
 document.addEventListener("submit",async e=>{const f=e.target,k=f.dataset.f;if(!k)return;e.preventDefault();const o=Object.fromEntries(new FormData(f)),id=f.dataset.id;
  try{
-  if(k==="auth"){try{if(mode!=="login"&&REG_PHOTO)o.photo=REG_PHOTO;await send("POST",mode==="login"?"/api/login":"/api/register",o);REG_PHOTO=null;const pv=$("#regPv");if(pv){pv.style.backgroundImage="";pv.textContent="+"}$("#authD").close();f.reset();await loadMe()}catch(err){$("#authM").textContent=err.message}}
+  if(k==="auth"){try{if(mode!=="login"&&REG_PHOTO)o.photo=REG_PHOTO;if(mode!=="login"){const hc=$("#regHonor");o.honor=hc?hc.checked:true}await send("POST",mode==="login"?"/api/login":"/api/register",o);REG_PHOTO=null;const pv=$("#regPv");if(pv){pv.style.backgroundImage="";pv.textContent="+"}$("#authD").close();f.reset();await loadMe()}catch(err){$("#authM").textContent=err.message}}
   else if(k==="exam"){o.show_ans=f.show_ans.checked;o.opens=o.opens?new Date(o.opens).getTime():0;o.closes=o.closes?new Date(o.closes).getTime():0;o.publish_at=o.publish_at?new Date(o.publish_at).getTime():0;if(id){await send("PUT","/api/admin/exams/"+id,o);alert("تم الحفظ ✔")}else{const d=await send("POST","/api/admin/exams",o);location.hash="#/admin/exam/"+d.id}}
   else if(k==="folder"){await send("POST","/api/admin/folders",{parent:+id,title:o.title});route()}
   else if(k==="file"){const fs=[...f.elements.namedItem("file").files];if(!fs.length)return;upAdd(+id,fs,(o.title||"").trim());f.reset();
@@ -639,7 +641,7 @@ document.addEventListener("contextmenu",e=>{if(e.target.closest&&e.target.closes
 document.addEventListener("change",async e=>{const t=e.target;
  if(t.id==="regPhoto"){try{REG_PHOTO=t.files[0]?await imgToJpeg(t.files[0]):null;const pv=$("#regPv");pv.style.backgroundImage=REG_PHOTO?`url(${REG_PHOTO})`:"";pv.textContent=REG_PHOTO?"":"+";$("#authM").textContent=""}catch(err){REG_PHOTO=null;t.value="";$("#authM").textContent=err.message}}
  else if(t.id==="pfPhoto"){try{const p=await imgToJpeg(t.files[0]);await send("POST","/api/me/avatar",{photo:p});await loadMe()}catch(err){alert(err.message||"حصلت مشكلة في رفع الصورة");t.value=""}}
- else if(t.id==="honorT"){try{await send("POST","/api/me/honor",{show:t.checked});if(me)me.honor=t.checked}catch(err){t.checked=!t.checked;alert(err.message)}}});
+ else if(t.id==="honorT"){try{await send("POST","/api/me/honor",{show:t.checked});if(me){me.honor=t.checked;me.honor_set=true}}catch(err){t.checked=!t.checked;alert(err.message)}}});
 /* اختصارات الكيبورد أثناء الامتحان: → حفظ والتالي، ← السابق (زي ترتيب الأزرار)، 1-9 لاختيار إجابة */
 document.addEventListener("keydown",e=>{if(!TK||e.ctrlKey||e.metaKey||e.altKey||document.querySelector("dialog[open]")||(e.target&&e.target.closest&&e.target.closest("textarea,input[type=text]")))return;const q=TK.qs[TK.i];
  if(e.key==="ArrowRight"){e.preventDefault();if(TK.i<TK.qs.length-1){exSave();TK.i++;drawQ()}}
